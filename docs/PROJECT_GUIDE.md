@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, no application code yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure and tooling in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -13,7 +13,14 @@
 
 **30-second summary.** Ringwell is a voice AI receptionist. A caller picks a business on a web page and talks to it. One codebase serves every business, and all business details live in a config file. The database, not the AI, prevents double-booking and keeps each business's data separate. *(Planned)*
 
-**What exists now:** this guide and a `.gitignore`.
+**What exists now:**
+
+| Path | Contents |
+|---|---|
+| `backend/ringwell/` | Python package. It only holds the version number so far |
+| `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
+| `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
+| `.env.example` | Names of the settings needed later, with no values |
 
 ## 2. Architecture
 
@@ -64,7 +71,16 @@ flowchart TD
 
 ## 4. Tech choices
 
-These are chosen but not yet installed.
+**Installed now**
+
+| Choice | Why | Alternatives | Trade-off |
+|---|---|---|---|
+| Python 3.13 | Supported by all the planned voice packages | Python 3.14 | Misses the newest language features |
+| uv | Installs Python and exact package versions with one command | pip, Poetry | Contributors must install uv |
+| pytest | Short, readable tests | unittest | One extra package |
+| Ruff | Checks and formats code with one fast tool | Flake8 with Black | Does not check types |
+
+**Chosen but not installed yet**
 
 | Choice | Why | Alternatives | Trade-off |
 |---|---|---|---|
@@ -145,6 +161,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Allow LiveKit's small voice-activity detector locally | Allow it, or find a cloud-only method | Interruption handling needs it, and it is not a speech-to-text or language model |
 | 2026-12-31 | Stay on free tiers and spread evaluation over days | Free and slower, or paid and faster | The project must not need payment |
 | 2026-12-31 | Refuse late changes and offer a human by default | Refuse, or allow | Safer default. Each business can change it in config |
+| 2026-12-31 | Create folders only when they have content | Add as needed, or create empty folders now | The repo should show only what exists |
 
 ## 9. Problems log
 
@@ -154,7 +171,12 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 
 ## 10. Testing and evaluation
 
-**Tests:** none written yet.
+**Tests:** run `uv run pytest` from `backend/`. The tests in `test_project_setup.py` check that:
+- the package is installed
+- `.env.example` contains names but no values
+- git ignores `.env` files but not `.env.example`
+
+These cover project setup only. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
@@ -169,7 +191,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 
 ## 11. Security, privacy and limits
 
-**In place now:** `.gitignore` excludes `.env` files and private notes.
+**In place now:** `.gitignore` excludes `.env` files and private notes. A test fails if `.env.example` contains a value. It does not scan other files for secrets.
 
 **Planned:** an app database role that does not own the tables, row-level security, an admin login, call limits and automatic deletion of demo data.
 
