@@ -1,10 +1,21 @@
 """Small helpers that create rows for tests."""
 
+import uuid
+from datetime import UTC, datetime, time
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from ringwell.db.models import Base, Business, Customer, Resource, Service
+from ringwell.db.models import (
+    Base,
+    Booking,
+    Business,
+    Customer,
+    Resource,
+    ResourceService,
+    Service,
+    WorkingHours,
+)
 
 PHONE = "+15555550123"
 
@@ -43,3 +54,34 @@ def make_service(session: Session, business: Business, **changes: Any) -> Servic
         "price_amount": None,
     }
     return add(session, Service(business_id=business.id, **(values | changes)))
+
+
+def fill_business(session: Session, slug: str) -> Business:
+    """Create a business with one row in every table."""
+    business = make_business(session, slug)
+    customer = make_customer(session, business)
+    resource = make_resource(session, business)
+    service = make_service(session, business)
+    add(
+        session,
+        ResourceService(business_id=business.id, resource_id=resource.id, service_id=service.id),
+    )
+    add(
+        session,
+        WorkingHours(business_id=business.id, weekday=0, opens=time(9), closes=time(17)),
+    )
+    end = datetime(2027, 3, 2, 11, tzinfo=UTC)
+    add(
+        session,
+        Booking(
+            business_id=business.id,
+            customer_id=customer.id,
+            service_id=service.id,
+            resource_id=resource.id,
+            starts_at=end.replace(hour=10),
+            ends_at=end,
+            blocked_until=end,
+            idempotency_key=uuid.uuid4(),
+        ),
+    )
+    return business

@@ -22,6 +22,7 @@
 | `backend/ringwell/settings.py` | Reads the database settings |
 | `backend/ringwell/config/` | Business config format, file loader and command-line check |
 | `backend/ringwell/db/models.py` | Database tables |
+| `backend/ringwell/db/session.py` | Database access tied to one business |
 | `backend/migrations/` | Database changes, in order |
 | `docker-compose.yml` | Runs PostgreSQL locally |
 | `database/init/01_roles_and_databases.sql` | Creates the two database roles and two databases |
@@ -31,6 +32,7 @@
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
 | `backend/tests/test_core_tables.py` | Checks tables, constraints, permissions and migrations |
 | `backend/tests/test_bookings_table.py` | Checks that the database refuses double-bookings |
+| `backend/tests/test_isolation.py` | Checks that a session cannot reach another business's rows |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
@@ -175,6 +177,21 @@ In words: refuse a row if another active booking has the same resource and an ov
 - **Cancelled bookings:** they stay as a record but do not block the time.
 - **No gap to slip through:** a booking with no length would overlap nothing, so a separate check requires the start to be before the end.
 
+### The rule that separates businesses
+
+Every business table has row-level security, added by migration `0003`. PostgreSQL shows and accepts only rows that match the business chosen for the current transaction.
+
+`Database.business_session(business_id)` in `session.py` is how the app reaches the data. It:
+1. opens a transaction as the restricted app role
+2. sets the business for that transaction only
+3. commits at the end, or undoes everything if there is an error
+
+- **Forgotten filter:** a query with no business filter still returns only the chosen business's rows.
+- **No business chosen:** no rows are visible.
+- **Shared connections:** the setting ends with the transaction, so the next user of the connection does not inherit it.
+
+**What it does not cover.** The app chooses the business, so row-level security cannot help if the server picks the wrong one, or if someone can run their own SQL as the app role. The owner role is not limited by these rules, because migrations and config sync need every business.
+
 ## 6. Config system
 
 Each business is one YAML file. `backend/ringwell/config/schema.py` defines the format, and `loader.py` reads the file and explains any problems.
@@ -228,7 +245,7 @@ Counting starts at 0, so `services[0]` is the first service. Checks that compare
 
 ## 7. How the hard problems are handled
 
-*Mostly planned. The exclusion constraint, the unique idempotency key, the restricted app role and the foreign keys that include the business exist now. The booking service that uses them does not.*
+*Mostly planned. The exclusion constraint, the unique idempotency key, row-level security, the restricted app role and the foreign keys that include the business exist now. The booking service that uses them does not.*
 
 | Problem | Approach |
 |---|---|
@@ -267,6 +284,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Keep holidays, FAQs and policies in the config column | JSONB, or a table for each | They are read as a whole and nothing links to them |
 | 2026-12-31 | Store when the resource is free again | Store `blocked_until`, or add the buffer when checking | Changing a service's buffer later does not alter existing bookings |
 | 2026-12-31 | Keep cancelled bookings | Keep, or delete | They are a record of what happened. The app role cannot delete bookings |
+| 2026-12-31 | Choose the business for one transaction at a time | Per transaction, or per connection | Connections are shared, so a longer setting could leak to another caller |
+| 2026-12-31 | Use async database access in the app | Async, or normal | Voice calls and web requests can wait for the database without blocking each other |
 
 ## 9. Problems log
 
@@ -274,6 +293,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 |---|---|---|---|---|
 | 2026-12-31 | `pnpm --version` fails and asks for Node 22.13 or newer | The development machine has Node 21.7.3 | Open. Upgrade Node before frontend work starts | Check tool versions before starting a phase |
 | 2026-12-31 | Many table tests failed because the tables were missing | The test that undoes migrations saved its changes, because Alembic had started its own transaction | Start a transaction first and roll it back after the test | Tests that change shared state must prove they put it back. Two tests had also passed on an empty database, so they now check that the tables exist |
+| 2026-12-31 | The test run hung and never finished | Cleanup used `TRUNCATE`, which waited for a lock held by another open test connection | Use `DELETE`, which does not need that lock | A lock wait looks like a hang. Test connections now give up after five seconds |
 
 ## 10. Testing and evaluation
 
@@ -292,6 +312,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the database refuses overlapping bookings, including the buffer, but allows back-to-back ones
 - cancelling frees the time, and a cancelled booking cannot return to a time that is taken
 - a repeated idempotency key is refused
+- every business table has row-level security
+- a session cannot read, add, change or give away another business's rows, even with no filter in the query
+- the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
 These cover project setup, config files and database tables only. Many requests arriving at once is not tested yet. No receptionist behavior is tested yet.
@@ -312,9 +335,10 @@ These cover project setup, config files and database tables only. Many requests 
 **In place now:**
 - `.gitignore` excludes `.env` files and private notes. A test fails if `.env.example` contains a value. It does not scan other files for secrets.
 - The database has a restricted role, ready for the app, that owns nothing and cannot change business settings.
+- Row-level security limits each app session to one business.
 - Local PostgreSQL accepts connections only from the same computer.
 
-**Planned:** row-level security, an admin login, call limits and automatic deletion of demo data.
+**Planned:** an admin login, call limits and automatic deletion of demo data.
 
 **Privacy:** use fake customer data only. Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
 

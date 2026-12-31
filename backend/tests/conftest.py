@@ -1,6 +1,7 @@
 """Shared fixtures. Database tests use the separate ringwell_test database."""
 
-from collections.abc import Iterator
+import uuid
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -11,14 +12,18 @@ from alembic.config import Config
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session
 
-from factories import make_business
-from ringwell.db.models import Business
+from factories import fill_business, make_business
+from ringwell.db.models import Base, Business
+from ringwell.db.session import Database
 from ringwell.settings import DatabaseSettings
+
+# A test that waits for a lock fails after five seconds instead of hanging.
+LOCK_LIMIT = {"options": "-c lock_timeout=5s"}
 
 
 def connect(arguments: dict[str, Any]) -> psycopg.Connection:
     try:
-        return psycopg.connect(**arguments, connect_timeout=5)
+        return psycopg.connect(**arguments, **LOCK_LIMIT, connect_timeout=5)
     except psycopg.OperationalError as error:
         pytest.fail(
             f"Could not connect to PostgreSQL. Run 'docker compose up -d --wait' first.\n{error}",
@@ -52,7 +57,9 @@ def app(test_database: DatabaseSettings) -> Iterator[psycopg.Connection]:
 @pytest.fixture(scope="session")
 def owner_engine(test_database: DatabaseSettings) -> Iterator[Engine]:
     connect(test_database.owner_connection()).close()  # Fails with a clear message.
-    engine = create_engine("postgresql+psycopg://", connect_args=test_database.owner_connection())
+    engine = create_engine(
+        "postgresql+psycopg://", connect_args=test_database.owner_connection() | LOCK_LIMIT
+    )
     yield engine
     engine.dispose()
 
@@ -88,3 +95,24 @@ def first(session: Session) -> Business:
 @pytest.fixture
 def second(session: Session) -> Business:
     return make_business(session, "second")
+
+
+@pytest.fixture
+def saved_businesses(owner_engine: Engine, migrations: Config) -> Iterator[list[uuid.UUID]]:
+    """Two businesses with a row in every table, saved so that other connections see them."""
+    with Session(owner_engine) as session:
+        ids = [fill_business(session, slug).id for slug in ("saved-one", "saved-two")]
+        session.commit()
+    yield ids
+    with owner_engine.begin() as connection:
+        # Not TRUNCATE, which would wait for every open connection that has read the table.
+        for table in reversed(Base.metadata.sorted_tables):
+            connection.execute(table.delete())
+
+
+@pytest.fixture
+async def database(test_database: DatabaseSettings) -> AsyncIterator[Database]:
+    """The app's own database access, pointed at the test database."""
+    database = Database(test_database)
+    yield database
+    await database.close()
