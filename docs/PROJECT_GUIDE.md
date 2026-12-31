@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, database tables for bookings and three demo businesses in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, three demo businesses, database tables for bookings and the availability search in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -24,6 +24,9 @@
 | `backend/ringwell/db/models.py` | Database tables |
 | `backend/ringwell/db/session.py` | Database access tied to one business |
 | `backend/ringwell/db/sync.py` | Copies the config files into the database |
+| `backend/ringwell/services/availability.py` | Finds open slots |
+| `backend/ringwell/services/context.py` | Loads the business, its config and the current time |
+| `backend/ringwell/services/errors.py` | Problems that can be explained to a caller |
 | `backend/migrations/` | Database changes, in order |
 | `docker-compose.yml` | Runs PostgreSQL locally |
 | `database/init/01_roles_and_databases.sql` | Creates the two database roles and two databases |
@@ -35,13 +38,14 @@
 | `backend/tests/test_bookings_table.py` | Checks that the database refuses double-bookings |
 | `backend/tests/test_isolation.py` | Checks that a session cannot reach another business's rows |
 | `backend/tests/test_sync.py` | Checks that the database follows the config files |
+| `backend/tests/test_availability.py` | Checks that only real, bookable slots are offered |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML files, their validation and sync, and the core and bookings tables in PostgreSQL exist so far.*
+*Mostly planned. Only the YAML files, their validation and sync, the core and bookings tables in PostgreSQL, and the availability part of the service layer exist so far.*
 
 ```mermaid
 flowchart TD
@@ -73,12 +77,12 @@ flowchart TD
 
 ## 3. One booking call, step by step
 
-*Planned. Real file and function names will be added as each step is built.*
+*Mostly planned. Real file and function names are added as each step is built.*
 
 1. The caller picks a business. The server creates a session tied to that business.
 2. The agent greets the caller and says it is an AI assistant and that the call is transcribed.
 3. The caller asks for a service and a day. The agent works out the date from the current date in the business's timezone.
-4. `check_availability` returns open slots. The agent offers only those slots.
+4. `check_availability` in `backend/ringwell/services/availability.py` returns open slots. *(Built.)* The agent will offer only those slots.
 5. The agent collects name, phone number and the extra fields in the config.
 6. The first `create_booking` call checks the details and saves a pending action. It does not book anything.
 7. The agent reads everything back and asks for a yes.
@@ -258,7 +262,7 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 
 ## 7. How the hard problems are handled
 
-*Mostly planned. The exclusion constraint, the unique idempotency key, row-level security, the restricted app role and the foreign keys that include the business exist now. The booking service that uses them does not.*
+*Mostly planned. The exclusion constraint, the unique idempotency key, row-level security, the restricted app role and the foreign keys that include the business exist now. The search for open slots also exists. The part that creates bookings does not.*
 
 | Problem | Approach |
 |---|---|
@@ -267,6 +271,15 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 | Data isolation | The server session sets `business_id`. Row-level security blocks other businesses' rows if a query forgets the filter |
 | Identity | The service layer requires a matching name and phone number before showing or changing a booking |
 | Confirmation | The first call only prepares a change. The second runs it, and only after a new caller turn |
+
+**How the availability search works.** `check_availability` exists now. For each day it:
+1. checks that the day is not in the past, too far ahead, a holiday or a closed day
+2. keeps the resources that offer the service and are large enough, smallest first
+3. lists every start time where the service finishes before closing
+4. removes times inside the minimum notice period
+5. removes times that overlap a booking, including buffers
+
+If nothing is left, it returns the reason, such as `holiday`, `not_working` or `full`. The agent can then explain why without guessing. A slot is only a snapshot, because someone else may take it. The database constraint makes the final decision.
 
 One limit: code can check that the caller replied, but the LLM judges whether the reply was a clear yes.
 
@@ -301,6 +314,10 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Use async database access in the app | Async, or normal | Voice calls and web requests can wait for the database without blocking each other |
 | 2026-12-31 | Deactivate items removed from a file | Deactivate, or delete | Old bookings still need the service and resource they used |
 | 2026-12-31 | Sync all businesses together or not at all | All together, or one at a time | A half-finished sync is harder to understand and repair |
+| 2026-12-31 | Return a reason when a day has no slots | A reason, or an empty list | The agent must not invent an explanation |
+| 2026-12-31 | Offer the smallest suitable resource first | Smallest first, or any order | Two guests should not take a table for eight |
+| 2026-12-31 | Let a buffer run past closing time | Allow, or require it to fit | No customer is present during cleaning or travel |
+| 2026-12-31 | Pass the current time into services | Pass it in, or read the clock inside | Tests and evaluation can use a fixed date |
 
 ## 9. Problems log
 
@@ -322,6 +339,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - sync saves every business, updates the same rows, and changes nothing when run again
 - removed items are deactivated, can return, and do not affect existing bookings
 - one invalid file stops the whole sync
+- only free times within working hours, notice and capacity limits are offered
+- every empty day has the right reason
+- the database accepts every slot that the search offers
 - the three demo configs are valid and book the right kind of resource
 - the models match the migrations, and migrations can be undone and reapplied
 - impossible services, hours and phone numbers are rejected by the database
@@ -335,7 +355,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files and database tables only. Many requests arriving at once is not tested yet. No receptionist behavior is tested yet.
+These cover project setup, config files, database tables and the availability search only. Many requests arriving at once is not tested yet. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
