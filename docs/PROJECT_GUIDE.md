@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling and local database in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, local database and business config format in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -19,17 +19,19 @@
 |---|---|
 | `backend/ringwell/` | Python package. It holds the version number and settings so far |
 | `backend/ringwell/settings.py` | Reads the database settings |
+| `backend/ringwell/config/` | Business config format, file loader and command-line check |
 | `docker-compose.yml` | Runs PostgreSQL locally |
 | `database/init/01_roles_and_databases.sql` | Creates the two database roles and two databases |
 | `backend/tests/test_database_roles.py` | Checks what the app role can and cannot do |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
+| `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Mostly planned. Only an empty local PostgreSQL database exists so far.*
+*Mostly planned. Only an empty local PostgreSQL database and the YAML validation exist so far.*
 
 ```mermaid
 flowchart TD
@@ -87,6 +89,8 @@ flowchart TD
 | Docker Compose | Starts the same PostgreSQL version with one command | Installing PostgreSQL directly | Docker uses extra memory |
 | psycopg 3 | Current PostgreSQL driver, with normal and async modes | asyncpg | Uses prebuilt binary files for easy setup |
 | pydantic-settings | Checks settings at startup and hides passwords when printed | Reading environment variables by hand | One extra package |
+| YAML and Pydantic | Readable files with strict checks | JSON, an admin form | Editing YAML suits technical users |
+| tzdata | Gives every computer the same timezone list | The operating system's own list | Needs occasional updates |
 | Ruff | Checks and formats code with one fast tool | Flake8 with Black | Does not check types |
 
 **Chosen but not installed yet**
@@ -99,7 +103,6 @@ flowchart TD
 | FastAPI | Works well with Pydantic and async Python | Django, Flask | Fewer built-in features, such as an admin site |
 | SQLAlchemy and Alembic | Mature database access and migrations | Raw SQL | Some PostgreSQL features still need hand-written SQL |
 | Next.js, TypeScript, Tailwind | One app for the call page and dashboard | Plain React with Vite | More framework than a small site needs |
-| YAML and Pydantic | Readable files with strict checks | JSON, an admin form | Editing YAML suits technical users |
 
 ## 5. Database
 
@@ -143,18 +146,44 @@ Key constraints:
 
 ## 6. Config system
 
-*Planned.* Each business will be one YAML file containing:
+Each business is one YAML file. `backend/ringwell/config/schema.py` defines the format, and `loader.py` reads the file and explains any problems. No business files exist yet. They come next.
 
-- Name, greeting, tone, timezone, hours and holidays
-- Services with duration and price
-- Resources with a free-text type, capacity, hours and services offered
-- Extra booking fields and the question to ask for each
-- Booking policies
-- FAQs, handoff rules and forbidden topics
+| Section | Contains |
+|---|---|
+| `schema_version` | Always `1` for now |
+| `business` | Slug, name, greeting, tone, timezone, currency, phone region |
+| `hours` | Opening periods for each day. A missing day is closed |
+| `holidays` | Closed dates |
+| `services` | Name, duration, optional buffer, price |
+| `resources` | Name, free-text type, capacity, hours, services offered |
+| `booking_fields` | Extra details to collect: `text`, `integer`, `boolean` or `choice` |
+| `policies` | Minimum notice, cancellation window, late changes, how far ahead to book, slot interval |
+| `faqs`, `handoff_rules`, `forbidden_topics` | Text for the agent |
 
-Unknown fields and broken references will be rejected with the file, field and reason.
+**What is checked**
+- Every value has the right type and a sensible range.
+- Unknown and repeated fields are rejected, so a typo cannot be silently ignored.
+- Each resource offers only services that exist, and every service has a resource.
+- Resource hours stay within the business hours.
+- Each service is short enough to fit in an opening period.
+- No two services, resources, booking fields or holidays share a key or date.
+- No two files share a slug.
 
-**Adding a business (planned):** copy an example file, edit it, validate it, then sync it to the database. Items removed from the file are deactivated rather than deleted, so old bookings stay valid.
+**What errors look like.** Problems are listed together with their location:
+
+```text
+business.yaml: 2 problems
+  - business.timezone: 'Chicago' is not a known timezone. Use a name such as America/Chicago
+  - services[0].price: A 'fixed' price needs an amount
+```
+
+Counting starts at 0, so `services[0]` is the first service. Checks that compare sections, such as hours against services, run only once each section is valid by itself.
+
+**To check a file**, run `uv run python -m ringwell.config path/to/business.yaml` from `backend/`.
+
+**Matching group size to capacity.** A field with `matches_capacity: true` holds a number that must fit the resource, such as the number of guests at a table. The setting is read and checked now. Using it during booking is planned.
+
+**Adding a business (planned):** write a file, check it, then sync it to the database. Items removed from the file will be deactivated rather than deleted, so old bookings stay valid.
 
 ## 7. How the hard problems are handled
 
@@ -187,6 +216,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Run the app as a role that owns nothing | Separate app role, or one role for everything | Table owners normally bypass row-level security and can switch it off |
 | 2026-12-31 | Use a separate test database | Separate database, or share the development one | Tests should never change development data |
 | 2026-12-31 | Fail, not skip, when PostgreSQL is down | Fail, or skip the tests | A skipped safety test can look like a pass |
+| 2026-12-31 | Read times and dates as text | Text, or standard YAML 1.1 rules | YAML 1.1 reads an unquoted `10:30` as the number 630 |
+| 2026-12-31 | Reject repeated keys in a file | Reject, or keep the last one | Keeping the last one hides mistakes |
+| 2026-12-31 | Keep hours within one day | Same day only, or past midnight | Simpler slot rules. Closing at or after midnight is not supported |
 
 ## 9. Problems log
 
@@ -203,8 +235,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - required database settings cannot be blank, and passwords are hidden when settings are printed
 - the app role has no special powers, and cannot create tables or change ones it can use
 - the owner role can enable the extension that the booking constraint needs
+- invalid configs are rejected, and the message names the field and the reason
 
-These cover project and database setup only. No receptionist behavior is tested yet.
+These cover project setup, database setup and config files only. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
@@ -233,7 +266,7 @@ These cover project and database setup only. No receptionist behavior is tested 
 - Speech-to-text can mishear names and numbers.
 - Free LLM quotas limit how quickly the evaluation can run.
 - Free hosting sleeps when idle, so the first call may be slow.
-- Joined tables, group bookings across resources and hours past midnight are not supported.
+- Joined tables, group bookings across resources and closing at or after midnight are not supported.
 
 **At larger scale, these would change:** paid quotas, always-on hosting, stronger identity checks, separate logins for each business, and monitoring with alerts.
 

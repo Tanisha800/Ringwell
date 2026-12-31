@@ -5,7 +5,10 @@ description = "Configurable voice AI receptionist for appointment-based business
 requires-python = "==3.13.*"
 dependencies = [
     "psycopg[binary]>=3.3.11",
+    "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.5",
+    "tzdata>=2026.6",
 ]
 
 [dependency-groups]

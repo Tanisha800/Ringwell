@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** The project structure, tooling and local database are in place. The receptionist is not built yet.
+**Status: early development.** The project structure, tooling, local database and business config format are in place. The receptionist is not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
@@ -44,6 +44,16 @@ uv run pytest
 uv run ruff check .
 uv run ruff format --check .
 ```
+
+## Check a business config
+
+From `backend/`:
+
+```bash
+uv run python -m ringwell.config path/to/business.yaml
+```
+
+It prints every problem with its location, or confirms that the file is valid. The [project guide](docs/PROJECT_GUIDE.md#6-config-system) describes the format.
 
 ## Layout
 
