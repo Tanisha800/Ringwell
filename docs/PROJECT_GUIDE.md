@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks and two-step booking in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, and booking, rescheduling and cancelling in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -26,7 +26,10 @@
 | `backend/ringwell/db/sync.py` | Copies the config files into the database |
 | `backend/ringwell/services/availability.py` | Finds open slots |
 | `backend/ringwell/services/customers.py` | Matches callers to customers and checks identity |
-| `backend/ringwell/services/bookings.py` | Prepares and confirms bookings |
+| `backend/ringwell/services/bookings.py` | Prepares and confirms new bookings |
+| `backend/ringwell/services/booking_changes.py` | Finds, moves and cancels a verified caller's bookings |
+| `backend/ringwell/services/pending.py` | The shared confirmation step |
+| `backend/ringwell/services/slots.py` | Finds and claims one exact slot |
 | `backend/ringwell/services/booking_fields.py` | Checks answers to the business's extra questions |
 | `backend/ringwell/services/call.py` | What the server remembers about one call |
 | `backend/ringwell/services/context.py` | Loads the business, its config and the current time |
@@ -45,13 +48,14 @@
 | `backend/tests/test_availability.py` | Checks that only real, bookable slots are offered |
 | `backend/tests/test_customers.py` | Checks customer matching and identity rules |
 | `backend/tests/test_bookings.py` | Checks confirmation, retries and last-moment conflicts |
+| `backend/tests/test_booking_changes.py` | Checks moves, cancellations, ownership and late changes |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, and the service layer for finding and creating bookings exist so far.*
+*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, and the booking part of the service layer exist so far.*
 
 ```mermaid
 flowchart TD
@@ -152,7 +156,7 @@ There are two databases: `ringwell` for development and `ringwell_test` for test
 | `working_hours` | Weekly hours in local time | Business, and optionally a resource | Read |
 | `customers` | Name and phone | Business | Read, add, update |
 | `bookings` | Start, end, buffer end, status, extra fields, idempotency key | Customer, service and resource | Read, add, update |
-| `pending_actions` | A prepared change, when it was prepared, when it expires, the booking it made | Call, and the booking once made | Read, add, update |
+| `pending_actions` | A prepared change, when it was prepared, when it expires, the booking it makes or changes | Call, and the booking once made | Read, add, update |
 
 Constraints:
 - Every table except `businesses` has a `business_id` that cannot be empty.
@@ -271,7 +275,7 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 
 ## 7. How the hard problems are handled
 
-*Built for new bookings. Changing and cancelling bookings, and the agent that uses all this, are planned.*
+*Built in the service layer. The agent that uses it is planned.*
 
 | Problem | Approach |
 |---|---|
@@ -291,6 +295,12 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 3. The caller has spoken since it was prepared. `CallState` counts this on the server.
 4. Everything still matches what was read back, including the price and the resource. Another resource is never swapped in without asking.
 5. The booking is saved with the pending action's ID as its idempotency key.
+
+**How changes work.** `backend/ringwell/services/booking_changes.py` uses the same two steps for moving and cancelling, through the shared code in `pending.py`.
+- **Ownership:** every query starts from the verified customer. Someone else's booking gives the same answer as one that does not exist.
+- **Moving:** the same row is updated in one step. If the new time is lost, the booking keeps its original time. It also keeps its resource when that is free. If not, the read-back shows the change.
+- **Cancelling:** the row is marked as cancelled and the time is free again.
+- **Late changes:** each business sets a cancellation window. Inside it, `late_change: handoff` refuses and a human will be offered, while `allow` permits the change. The rule is checked again when the caller agrees. A booking that has started can never be changed.
 
 **When two calls want the same slot.** Bookings for one resource take turns using a PostgreSQL advisory lock, so the second caller sees the first booking and is offered other times. If something skips the lock, the exclusion constraint still refuses the row.
 
@@ -352,6 +362,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Do not reserve the slot during the read-back | Check again when confirming, or hold the slot | Simple, and abandoned calls leave nothing blocked. The slot can be lost while the caller decides |
 | 2026-12-31 | Require a new yes if anything changed | Ask again, or book with the new details | The caller agreed to what they heard, including the price |
 | 2026-12-31 | Take turns on each resource when booking | Lock first, or rely only on the constraint | Two inserts at the same moment can deadlock. The constraint stays as the final guard |
+| 2026-12-31 | Move a booking by updating its row | Update, or cancel and book again | The caller can never lose the old time without getting the new one |
+| 2026-12-31 | Apply the cancellation window to moves as well | Both, or cancellations only | Moving late leaves the same empty slot as cancelling late |
+| 2026-12-31 | Keep the same resource when moving, if it is free | Keep it, or take the first free one | People usually want the same staff member |
 
 ## 9. Problems log
 
@@ -379,6 +392,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - preparing books nothing, and confirming needs the caller to speak first
 - repeating a confirmation, even ten times at once, makes one booking
 - a lost slot, a changed price or an expired read-back stops the booking
+- callers can find, move and cancel only their own bookings
+- a failed move keeps the original time
+- late changes follow each business's rule
 - a caller must match both name and phone number, and has three attempts
 - a failed lookup gives the same message whether the name or the number was wrong
 - ten first calls at once from one person save one customer
@@ -395,7 +411,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files, database tables, the availability search, identity checks and new bookings only. Many different callers booking the same slot at once is not tested yet. No receptionist behavior is tested yet.
+These cover project setup, config files, database tables, the availability search, identity checks and booking steps only. Many different callers booking the same slot at once is not tested yet. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 

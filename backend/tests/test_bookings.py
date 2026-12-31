@@ -2,30 +2,22 @@
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from desk import Desk
 from factories import CONFIG, add, make_customer
 from ringwell.config import BusinessConfig
 from ringwell.db.models import Booking, Business, Customer, Resource, Service
 from ringwell.db.session import Database
 from ringwell.db.sync import sync_configs
 from ringwell.services.booking_fields import check_booking_fields
-from ringwell.services.bookings import (
-    BookingRequest,
-    ConfirmedBooking,
-    PreparedBooking,
-    confirm_booking,
-    prepare_booking,
-)
 from ringwell.services.call import CallState
-from ringwell.services.context import BusinessContext
 from ringwell.services.errors import (
     CallerHasNotReplied,
     ConfirmationExpired,
@@ -36,10 +28,6 @@ from ringwell.services.errors import (
     ServiceNotFound,
     SlotNotAvailable,
 )
-
-CHICAGO = ZoneInfo("America/Chicago")
-NOW = datetime(2027, 2, 26, 8, tzinfo=CHICAGO)
-MONDAY_10 = datetime(2027, 3, 1, 10)
 
 FIELDS: list[dict[str, Any]] = [
     {
@@ -74,55 +62,6 @@ FIELDS: list[dict[str, Any]] = [
         "question": "Which room?",
     },
 ]
-
-
-def request(**changes: Any) -> BookingRequest:
-    values = {
-        "service_key": "hour",
-        "starts_at": MONDAY_10,
-        "name": "Ada Example",
-        "phone": "312 555 0123",
-    }
-    return BookingRequest(**(values | changes))
-
-
-class Desk:
-    """Runs each step in its own transaction, as separate tool calls will."""
-
-    def __init__(self, database: Database, business_id: uuid.UUID, engine: Engine) -> None:
-        self.database = database
-        self.business_id = business_id
-        self.engine = engine
-        self.now = NOW
-
-    async def run[T](self, step: Callable[[BusinessContext], Awaitable[T]]) -> T:
-        async with self.database.business_session(self.business_id) as session:
-            return await step(await BusinessContext.load(session, self.business_id, self.now))
-
-    async def prepare(self, call: CallState, **changes: Any) -> PreparedBooking:
-        return await self.run(lambda context: prepare_booking(context, call, request(**changes)))
-
-    async def confirm(self, call: CallState, pending_id: uuid.UUID) -> ConfirmedBooking:
-        return await self.run(lambda context: confirm_booking(context, call, pending_id))
-
-    async def book(self, call: CallState, **changes: Any) -> ConfirmedBooking:
-        prepared = await self.prepare(call, **changes)
-        call.caller_spoke()
-        return await self.confirm(call, prepared.pending_id)
-
-    def saved[Row: (Booking, Customer)](self, model: type[Row]) -> list[Row]:
-        with Session(self.engine) as session:
-            return list(session.scalars(select(model).order_by(model.id)))
-
-
-@pytest.fixture
-def desk(database: Database, save_config: Callable[..., uuid.UUID], owner_engine: Engine) -> Desk:
-    return Desk(database, save_config(CONFIG), owner_engine)
-
-
-@pytest.fixture
-def call() -> CallState:
-    return CallState(caller_turns=1)
 
 
 async def test_preparing_books_and_saves_nothing(desk: Desk, call: CallState):

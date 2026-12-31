@@ -78,11 +78,13 @@ async def check_availability(
     last_day: date | None = None,
     resource_key: str | None = None,
     group_size: int | None = None,
+    ignore_booking: uuid.UUID | None = None,
 ) -> list[DayAvailability]:
     """Return the open slots for each day, or the reason there are none.
 
     Days are dates where the business is. A slot is only a snapshot: someone else may book
-    it first, and the database has the final say when the booking is made.
+    it first, and the database has the final say when the booking is made. When moving a
+    booking, pass it as ignore_booking so that its current time counts as free.
     """
     last_day = last_day or first_day
     if not 0 <= (last_day - first_day).days < MAX_DAYS_PER_SEARCH:
@@ -93,7 +95,7 @@ async def check_availability(
     resources = await _get_resources(context, service, resource_key)
     large_enough = [resource for resource in resources if resource.capacity >= places]
     schedule = await _get_schedule(context)
-    bookings = await _get_bookings(context, large_enough, first_day, last_day)
+    bookings = await _get_bookings(context, large_enough, first_day, last_day, ignore_booking)
 
     days = [first_day + timedelta(days=n) for n in range((last_day - first_day).days + 1)]
     return [_check_day(context, day, service, large_enough, schedule, bookings) for day in days]
@@ -169,20 +171,25 @@ async def _get_schedule(context: BusinessContext) -> _Schedule:
 
 
 async def _get_bookings(
-    context: BusinessContext, resources: list[Resource], first_day: date, last_day: date
+    context: BusinessContext,
+    resources: list[Resource],
+    first_day: date,
+    last_day: date,
+    ignore_booking: uuid.UUID | None,
 ) -> dict[uuid.UUID, list[tuple[datetime, datetime]]]:
     """The times each resource is blocked. A day either side covers buffers past midnight."""
     search_start = _to_utc(context, first_day - timedelta(days=1), time.min)
     search_end = _to_utc(context, last_day + timedelta(days=2), time.min)
-    rows = await context.session.execute(
-        select(Booking.resource_id, Booking.starts_at, Booking.blocked_until).where(
-            Booking.business_id == context.business_id,
-            Booking.resource_id.in_([resource.id for resource in resources]),
-            Booking.status != "cancelled",
-            Booking.starts_at < search_end,
-            Booking.blocked_until > search_start,
-        )
+    query = select(Booking.resource_id, Booking.starts_at, Booking.blocked_until).where(
+        Booking.business_id == context.business_id,
+        Booking.resource_id.in_([resource.id for resource in resources]),
+        Booking.status != "cancelled",
+        Booking.starts_at < search_end,
+        Booking.blocked_until > search_start,
     )
+    if ignore_booking is not None:
+        query = query.where(Booking.id != ignore_booking)
+    rows = await context.session.execute(query)
     bookings: dict[uuid.UUID, list[tuple[datetime, datetime]]] = defaultdict(list)
     for resource_id, starts_at, blocked_until in rows:
         bookings[resource_id].append((starts_at, blocked_until))

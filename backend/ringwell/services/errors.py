@@ -93,3 +93,17 @@ class CallerHasNotReplied(ServiceError):
 
 class DetailsChanged(ServiceError):
     code = "details_changed"
+
+
+class BookingNotFound(ServiceError):
+    code = "booking_not_found"
+
+
+class ChangeTooLate(ServiceError):
+    """The business does not allow this change now. Offer a human instead."""
+
+    code = "change_too_late"
+
+
+class NothingToChange(ServiceError):
+    code = "nothing_to_change"

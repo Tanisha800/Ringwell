@@ -12,11 +12,13 @@ from alembic.config import Config
 from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.orm import Session
 
-from factories import fill_business, make_business
+from desk import Desk
+from factories import CONFIG, fill_business, make_business
 from ringwell.config import BusinessConfig
 from ringwell.db.models import Base, Business
 from ringwell.db.session import Database
 from ringwell.db.sync import sync_configs
+from ringwell.services.call import CallState
 from ringwell.settings import DatabaseSettings
 
 # A test that waits for a lock fails after five seconds instead of hanging.
@@ -138,3 +140,13 @@ def save_config(owner_engine: Engine, delete_saved_rows: None) -> Callable[..., 
             return session.scalars(select(Business.id).where(Business.slug == slug)).one()
 
     return save
+
+
+@pytest.fixture
+def desk(database: Database, save_config: Callable[..., uuid.UUID], owner_engine: Engine) -> Desk:
+    return Desk(database, save_config(CONFIG), owner_engine)
+
+
+@pytest.fixture
+def call() -> CallState:
+    return CallState(caller_turns=1)

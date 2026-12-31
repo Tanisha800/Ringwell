@@ -32,7 +32,7 @@ def check_booking_fields(config: BusinessConfig, answers: dict[str, Any]) -> dic
 
 def get_group_size(config: BusinessConfig, answers: dict[str, Any]) -> int | None:
     """The answer that must fit the resource's capacity, if this business has one."""
-    return next((answers[f.key] for f in config.booking_fields if f.matches_capacity), None)
+    return next((answers.get(f.key) for f in config.booking_fields if f.matches_capacity), None)
 
 
 def _read_answer(field: BookingField, answer: Any) -> Any:
