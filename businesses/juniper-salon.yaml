@@ -1,0 +1,100 @@
+# Fictional demo business. The AI and transcription notice is added by the code.
+schema_version: 1
+
+business:
+  slug: juniper-salon
+  name: Juniper Lane Salon
+  greeting: Thanks for calling Juniper Lane Salon. How can I help?
+  tone: warm, relaxed and concise
+  timezone: America/Chicago
+  currency: USD
+  phone_region: US
+
+hours:
+  tuesday: [{open: 09:00, close: 18:00}]
+  wednesday: [{open: 09:00, close: 18:00}]
+  thursday: [{open: 10:00, close: 20:00}]
+  friday: [{open: 09:00, close: 18:00}]
+  saturday: [{open: 09:00, close: 16:00}]
+
+holidays:
+  - {date: 2027-01-01, name: New Year's Day}
+  - {date: 2027-11-25, name: Thanksgiving}
+  - {date: 2027-12-25, name: Christmas Day}
+
+services:
+  - key: haircut
+    name: Haircut
+    duration_minutes: 45
+    price: {type: fixed, amount: 55.00}
+  - key: blow_dry
+    name: Blow-dry
+    duration_minutes: 30
+    price: {type: fixed, amount: 40.00}
+  - key: full_color
+    name: Full color
+    duration_minutes: 120
+    buffer_minutes: 15
+    price: {type: from, amount: 140.00}
+
+resources:
+  - key: maya
+    name: Maya
+    type: staff
+    hours: inherit
+    services: [haircut, blow_dry, full_color]
+  - key: leo
+    name: Leo
+    type: staff
+    hours:
+      thursday: [{open: 12:00, close: 20:00}]
+      friday: [{open: 09:00, close: 18:00}]
+      saturday: [{open: 09:00, close: 16:00}]
+    services: [haircut, blow_dry]
+  - key: priya
+    name: Priya
+    type: staff
+    hours:
+      tuesday: [{open: 09:00, close: 18:00}]
+      wednesday: [{open: 09:00, close: 18:00}]
+      thursday: [{open: 10:00, close: 16:00}]
+    services: [haircut, full_color]
+
+booking_fields:
+  - key: first_visit
+    label: First visit
+    type: boolean
+    required: true
+    question: Is this your first visit with us?
+  - key: notes
+    label: Notes for the stylist
+    type: text
+    required: false
+    max_length: 300
+    question: Is there anything you'd like your stylist to know?
+
+policies:
+  minimum_notice_minutes: 120
+  cancellation_window_hours: 24
+  late_change: handoff
+  max_days_ahead: 60
+  slot_interval_minutes: 15
+
+faqs:
+  - question: Do you take walk-ins?
+    answer: Yes, when a stylist is free, but we recommend booking.
+  - question: Is there parking?
+    answer: Yes, there is free parking behind the salon.
+  - question: How can I pay?
+    answer: You can pay by card or cash at the salon after your appointment.
+  - question: Do you cut children's hair?
+    answer: Yes, for children aged five and over, at the normal haircut price.
+
+handoff_rules:
+  - The caller asks for a person.
+  - The caller has a complaint or wants a refund.
+  - The caller wants to book for a group.
+
+forbidden_topics:
+  - Medical advice about skin, scalp or hair loss
+  - Personal details about staff

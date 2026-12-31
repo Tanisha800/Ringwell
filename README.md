@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** The project structure, tooling, local database and business config format are in place. The receptionist is not built yet.
+**Status: early development.** The project structure, tooling, local database and three demo business configs are in place. The receptionist is not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
@@ -50,7 +50,7 @@ uv run ruff format --check .
 From `backend/`:
 
 ```bash
-uv run python -m ringwell.config path/to/business.yaml
+uv run python -m ringwell.config ../businesses/juniper-salon.yaml
 ```
 
 It prints every problem with its location, or confirms that the file is valid. The [project guide](docs/PROJECT_GUIDE.md#6-config-system) describes the format.
@@ -59,6 +59,7 @@ It prints every problem with its location, or confirms that the file is valid. T
 
 | Path | Contents |
 |---|---|
+| `businesses/` | One config file for each business |
 | `backend/ringwell/` | Python package |
 | `backend/tests/` | Tests |
 | `database/init/` | SQL that creates the database roles and databases |

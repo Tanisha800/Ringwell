@@ -1,0 +1,105 @@
+# Fictional demo business. The AI and transcription notice is added by the code.
+schema_version: 1
+
+business:
+  slug: copper-fig
+  name: The Copper Fig
+  greeting: Thank you for calling The Copper Fig. How can I help you today?
+  tone: welcoming, polished and brief
+  timezone: America/New_York
+  currency: USD
+  phone_region: US
+
+hours:
+  tuesday: [{open: 17:00, close: 22:00}]
+  wednesday: [{open: 17:00, close: 22:00}]
+  thursday: [{open: 17:00, close: 22:00}]
+  friday: [{open: 11:30, close: 14:30}, {open: 17:00, close: 23:00}]
+  saturday: [{open: 11:30, close: 14:30}, {open: 17:00, close: 23:00}]
+  sunday: [{open: 11:00, close: 15:00}]
+
+holidays:
+  - {date: 2027-01-01, name: New Year's Day}
+  - {date: 2027-07-04, name: Independence Day}
+  - {date: 2027-12-25, name: Christmas Day}
+
+services:
+  - key: table_reservation
+    name: Table reservation
+    duration_minutes: 90
+    buffer_minutes: 15
+    price: {type: free}
+
+resources:
+  - key: window_two
+    name: Window table for two
+    type: table
+    capacity: 2
+    services: [table_reservation]
+  - key: garden_two
+    name: Garden table for two
+    type: table
+    capacity: 2
+    services: [table_reservation]
+  - key: booth_four
+    name: Booth for four
+    type: table
+    capacity: 4
+    services: [table_reservation]
+  - key: main_four
+    name: Main room table for four
+    type: table
+    capacity: 4
+    services: [table_reservation]
+  - key: long_eight
+    name: Long table for eight
+    type: table
+    capacity: 8
+    services: [table_reservation]
+
+booking_fields:
+  - key: party_size
+    label: Party size
+    type: integer
+    required: true
+    question: How many people will be joining you?
+    matches_capacity: true
+  - key: occasion
+    label: Occasion
+    type: choice
+    required: false
+    options: [Birthday, Anniversary, Business meal, Other]
+    question: Are you celebrating a special occasion?
+  - key: requests
+    label: Special requests
+    type: text
+    required: false
+    max_length: 300
+    question: Do you have any special requests for the restaurant?
+
+policies:
+  minimum_notice_minutes: 60
+  cancellation_window_hours: 2
+  late_change: allow
+  max_days_ahead: 30
+  slot_interval_minutes: 30
+
+faqs:
+  - question: Do you have vegetarian dishes?
+    answer: Yes, several starters, mains and desserts are vegetarian.
+  - question: Is there outdoor seating?
+    answer: Yes, we have one garden table for two.
+  - question: Is there a dress code?
+    answer: No, come as you are.
+  - question: Does a reservation cost anything?
+    answer: No, reservations are free. You only pay for what you order.
+
+handoff_rules:
+  - The caller asks for a person.
+  - The party is larger than eight people.
+  - The caller wants to hire the whole restaurant or arrange catering.
+  - The caller asks whether a dish is safe for an allergy.
+
+forbidden_topics:
+  - Promises that any dish is free from allergens
+  - Medical or dietary advice

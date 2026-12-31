@@ -1,0 +1,122 @@
+# Fictional demo business. The AI and transcription notice is added by the code.
+schema_version: 1
+
+business:
+  slug: ninefold-repair
+  name: Ninefold Home Repair
+  greeting: Thanks for calling Ninefold Home Repair. What can we fix for you?
+  tone: calm, practical and reassuring
+  # Arizona does not change its clocks, unlike the other two demo businesses.
+  timezone: America/Phoenix
+  currency: USD
+  phone_region: US
+
+hours:
+  monday: [{open: 08:00, close: 18:00}]
+  tuesday: [{open: 08:00, close: 18:00}]
+  wednesday: [{open: 08:00, close: 18:00}]
+  thursday: [{open: 08:00, close: 18:00}]
+  friday: [{open: 08:00, close: 18:00}]
+  saturday: [{open: 09:00, close: 13:00}]
+
+holidays:
+  - {date: 2027-01-01, name: New Year's Day}
+  - {date: 2027-05-31, name: Memorial Day}
+  - {date: 2027-09-06, name: Labor Day}
+  - {date: 2027-11-25, name: Thanksgiving}
+  - {date: 2027-12-25, name: Christmas Day}
+
+services:
+  - key: plumbing_repair
+    name: Plumbing repair
+    duration_minutes: 120
+    buffer_minutes: 30
+    price: {type: from, amount: 120.00}
+  - key: electrical_repair
+    name: Electrical repair
+    duration_minutes: 90
+    buffer_minutes: 30
+    price: {type: from, amount: 135.00}
+  - key: appliance_check
+    name: Appliance check
+    duration_minutes: 60
+    buffer_minutes: 30
+    price: {type: fixed, amount: 89.00}
+  - key: renovation_visit
+    name: Renovation planning visit
+    duration_minutes: 60
+    buffer_minutes: 30
+    price: {type: on_request}
+
+# The 30-minute buffer after each visit gives technicians time to travel.
+resources:
+  - key: sam
+    name: Sam
+    type: technician
+    hours: inherit
+    services: [plumbing_repair, appliance_check]
+  - key: dana
+    name: Dana
+    type: technician
+    hours:
+      monday: [{open: 08:00, close: 16:00}]
+      tuesday: [{open: 08:00, close: 16:00}]
+      wednesday: [{open: 08:00, close: 16:00}]
+      thursday: [{open: 08:00, close: 16:00}]
+      friday: [{open: 08:00, close: 16:00}]
+    services: [electrical_repair, appliance_check]
+  - key: theo
+    name: Theo
+    type: technician
+    hours:
+      tuesday: [{open: 10:00, close: 18:00}]
+      wednesday: [{open: 10:00, close: 18:00}]
+      thursday: [{open: 10:00, close: 18:00}]
+    services: [plumbing_repair, electrical_repair, renovation_visit]
+
+booking_fields:
+  - key: address
+    label: Service address
+    type: text
+    required: true
+    max_length: 200
+    question: What is the address for the visit?
+  - key: problem
+    label: Problem description
+    type: text
+    required: true
+    max_length: 500
+    question: Can you briefly describe the problem?
+  - key: access_notes
+    label: Access notes
+    type: text
+    required: false
+    max_length: 300
+    question: Is there anything the technician should know about getting in?
+
+policies:
+  minimum_notice_minutes: 240
+  cancellation_window_hours: 12
+  late_change: handoff
+  max_days_ahead: 45
+  slot_interval_minutes: 30
+
+faqs:
+  - question: Do I need to be home for the visit?
+    answer: Yes, an adult needs to be there for the whole visit.
+  - question: Is your work guaranteed?
+    answer: Yes, repairs are guaranteed for 90 days.
+  - question: Do prices include parts?
+    answer: No, parts are extra. The technician will confirm the cost before starting.
+  - question: Which areas do you cover?
+    answer: We cover homes within 20 miles of downtown Phoenix.
+
+handoff_rules:
+  - The caller asks for a person.
+  - The caller wants an exact price for a repair.
+  - The caller is reporting a problem with an earlier repair.
+  - The job is for a business or an apartment building.
+
+forbidden_topics:
+  - Step-by-step instructions for electrical or gas repairs
+  - Legal or insurance advice

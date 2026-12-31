@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, local database and business config format in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, local database and three demo business configs in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -17,6 +17,7 @@
 
 | Path | Contents |
 |---|---|
+| `businesses/` | Config files for three fictional businesses |
 | `backend/ringwell/` | Python package. It holds the version number and settings so far |
 | `backend/ringwell/settings.py` | Reads the database settings |
 | `backend/ringwell/config/` | Business config format, file loader and command-line check |
@@ -25,6 +26,7 @@
 | `backend/tests/test_database_roles.py` | Checks what the app role can and cannot do |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
+| `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
@@ -146,7 +148,17 @@ Key constraints:
 
 ## 6. Config system
 
-Each business is one YAML file. `backend/ringwell/config/schema.py` defines the format, and `loader.py` reads the file and explains any problems. No business files exist yet. They come next.
+Each business is one YAML file. `backend/ringwell/config/schema.py` defines the format, and `loader.py` reads the file and explains any problems.
+
+**The demo businesses.** All three are fictional and use the same format.
+
+| File in `businesses/` | Books | Extra details it must collect | Timezone |
+|---|---|---|---|
+| `juniper-salon.yaml` | A staff member | Whether it is a first visit | America/Chicago |
+| `copper-fig.yaml` | A table that fits the party | Party size | America/New_York |
+| `ninefold-repair.yaml` | A technician | Address and problem description | America/Phoenix |
+
+They also differ on purpose in their opening hours, prices, buffers and policies. For example, the restaurant closes between lunch and dinner on Fridays and Saturdays and allows late changes, while the other two refuse them. Phoenix does not change its clocks, which will help test time handling.
 
 | Section | Contains |
 |---|---|
@@ -219,6 +231,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Read times and dates as text | Text, or standard YAML 1.1 rules | YAML 1.1 reads an unquoted `10:30` as the number 630 |
 | 2026-12-31 | Reject repeated keys in a file | Reject, or keep the last one | Keeping the last one hides mistakes |
 | 2026-12-31 | Keep hours within one day | Same day only, or past midnight | Simpler slot rules. Closing at or after midnight is not supported |
+| 2026-12-31 | Test that the code mentions no business name or type | Automatic test, or code review only | The main promise of the project should not depend on someone noticing |
 
 ## 9. Problems log
 
@@ -236,6 +249,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the app role has no special powers, and cannot create tables or change ones it can use
 - the owner role can enable the extension that the booking constraint needs
 - invalid configs are rejected, and the message names the field and the reason
+- the three demo configs are valid and book the right kind of resource
+- the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
 These cover project setup, database setup and config files only. No receptionist behavior is tested yet.
 
