@@ -19,6 +19,52 @@ from ringwell.db.models import (
 
 PHONE = "+15555550123"
 
+# A small business that opens on Monday and Tuesday.
+CONFIG: dict[str, Any] = {
+    "schema_version": 1,
+    "business": {
+        "slug": "example",
+        "name": "Example",
+        "greeting": "Hello.",
+        "tone": "calm",
+        "timezone": "America/Chicago",
+        "currency": "USD",
+        "phone_region": "US",
+    },
+    "hours": {
+        "monday": [{"open": "09:00", "close": "12:00"}, {"open": "13:00", "close": "15:00"}],
+        "tuesday": [{"open": "09:00", "close": "11:00"}],
+    },
+    "holidays": [{"date": "2027-03-08", "name": "Founders Day"}],
+    "services": [
+        {"key": "hour", "name": "Hour", "duration_minutes": 60, "price": {"type": "free"}},
+        {
+            "key": "buffered",
+            "name": "Buffered",
+            "duration_minutes": 60,
+            "buffer_minutes": 30,
+            "price": {"type": "free"},
+        },
+        {"key": "long", "name": "Long", "duration_minutes": 150, "price": {"type": "free"}},
+    ],
+    "resources": [
+        {"key": "ann", "name": "Ann", "type": "any", "services": ["hour", "buffered", "long"]},
+        {
+            "key": "bob",
+            "name": "Bob",
+            "type": "any",
+            "hours": {"monday": [{"open": "10:00", "close": "12:00"}]},
+            "services": ["hour"],
+        },
+    ],
+    "policies": {
+        "minimum_notice_minutes": 120,
+        "cancellation_window_hours": 24,
+        "max_days_ahead": 30,
+        "slot_interval_minutes": 60,
+    },
+}
+
 
 def add[Row: Base](session: Session, row: Row) -> Row:
     session.add(row)

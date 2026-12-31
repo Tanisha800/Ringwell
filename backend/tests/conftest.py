@@ -1,7 +1,7 @@
 """Shared fixtures. Database tests use the separate ringwell_test database."""
 
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -9,12 +9,14 @@ import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.orm import Session
 
 from factories import fill_business, make_business
+from ringwell.config import BusinessConfig
 from ringwell.db.models import Base, Business
 from ringwell.db.session import Database
+from ringwell.db.sync import sync_configs
 from ringwell.settings import DatabaseSettings
 
 # A test that waits for a lock fails after five seconds instead of hanging.
@@ -122,3 +124,17 @@ async def database(test_database: DatabaseSettings) -> AsyncIterator[Database]:
     database = Database(test_database)
     yield database
     await database.close()
+
+
+@pytest.fixture
+def save_config(owner_engine: Engine, delete_saved_rows: None) -> Callable[..., uuid.UUID]:
+    """Save a config, as sync does, and return the business's ID."""
+
+    def save(content: dict[str, Any], *others: dict[str, Any]) -> uuid.UUID:
+        configs = [BusinessConfig.model_validate(item) for item in (content, *others)]
+        with Session(owner_engine) as session, session.begin():
+            sync_configs(session, configs)
+            slug = configs[0].business.slug
+            return session.scalars(select(Business.id).where(Business.slug == slug)).one()
+
+    return save

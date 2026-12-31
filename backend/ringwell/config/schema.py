@@ -11,6 +11,7 @@ from itertools import pairwise
 from typing import Annotated, Any, Literal, Self
 from zoneinfo import available_timezones
 
+import phonenumbers
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -50,6 +51,12 @@ def _matches(pattern: str, hint: str) -> AfterValidator:
         return value
 
     return AfterValidator(check)
+
+
+def _check_region(value: str) -> str:
+    if value not in phonenumbers.SUPPORTED_REGIONS:
+        raise ValueError(f"'{value}' is not a known region. Use a two-letter code such as US")
+    return value
 
 
 def _find_duplicates(values: Iterable[Any]) -> list[Any]:
@@ -96,7 +103,7 @@ class BusinessInfo(ConfigModel):
     tone: ShortText
     timezone: Annotated[str, AfterValidator(_check_timezone)]
     currency: Annotated[str, _matches(r"[A-Z]{3}", "Use a three-letter code such as USD")]
-    phone_region: Annotated[str, _matches(r"[A-Z]{2}", "Use a two-letter code such as US")]
+    phone_region: Annotated[str, AfterValidator(_check_region)]
 
 
 class OpenPeriod(ConfigModel):

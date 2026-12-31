@@ -32,3 +32,21 @@ class InvalidGroupSize(ServiceError):
 
 class InvalidDates(ServiceError):
     code = "invalid_dates"
+
+
+class InvalidName(ServiceError):
+    code = "invalid_name"
+
+
+class InvalidPhone(ServiceError):
+    code = "invalid_phone"
+
+
+class IdentityNotVerified(ServiceError):
+    code = "identity_not_verified"
+
+
+class TooManyIdentityAttempts(ServiceError):
+    """No more tries on this call. Offer a human instead."""
+
+    code = "too_many_identity_attempts"

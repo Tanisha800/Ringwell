@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, three demo businesses, database tables for bookings and the availability search in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, three demo businesses, database tables for bookings, the availability search and customer identity checks in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -25,6 +25,7 @@
 | `backend/ringwell/db/session.py` | Database access tied to one business |
 | `backend/ringwell/db/sync.py` | Copies the config files into the database |
 | `backend/ringwell/services/availability.py` | Finds open slots |
+| `backend/ringwell/services/customers.py` | Matches callers to customers and checks identity |
 | `backend/ringwell/services/context.py` | Loads the business, its config and the current time |
 | `backend/ringwell/services/errors.py` | Problems that can be explained to a caller |
 | `backend/migrations/` | Database changes, in order |
@@ -39,13 +40,14 @@
 | `backend/tests/test_isolation.py` | Checks that a session cannot reach another business's rows |
 | `backend/tests/test_sync.py` | Checks that the database follows the config files |
 | `backend/tests/test_availability.py` | Checks that only real, bookable slots are offered |
+| `backend/tests/test_customers.py` | Checks customer matching and identity rules |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML files, their validation and sync, the core and bookings tables in PostgreSQL, and the availability part of the service layer exist so far.*
+*Mostly planned. Only the YAML files, their validation and sync, the core and bookings tables in PostgreSQL, and the availability and identity parts of the service layer exist so far.*
 
 ```mermaid
 flowchart TD
@@ -106,6 +108,7 @@ flowchart TD
 | YAML and Pydantic | Readable files with strict checks | JSON, an admin form | Editing YAML suits technical users |
 | tzdata | Gives every computer the same timezone list | The operating system's own list | Needs occasional updates |
 | SQLAlchemy and Alembic | Mature database access and migrations | Raw SQL | Some PostgreSQL features still need hand-written SQL |
+| phonenumbers | Reads phone numbers in many formats and countries | Our own pattern | One extra package |
 | Ruff | Checks and formats code with one fast tool | Flake8 with Black | Does not check types |
 
 **Chosen but not installed yet**
@@ -262,7 +265,7 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 
 ## 7. How the hard problems are handled
 
-*Mostly planned. The exclusion constraint, the unique idempotency key, row-level security, the restricted app role and the foreign keys that include the business exist now. The search for open slots also exists. The part that creates bookings does not.*
+*Mostly planned. The exclusion constraint, the unique idempotency key, row-level security, the restricted app role and the foreign keys that include the business exist now. The search for open slots and the identity checks also exist. The part that creates bookings does not.*
 
 | Problem | Approach |
 |---|---|
@@ -271,6 +274,12 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 | Data isolation | The server session sets `business_id`. Row-level security blocks other businesses' rows if a query forgets the filter |
 | Identity | The service layer requires a matching name and phone number before showing or changing a booking |
 | Confirmation | The first call only prepares a change. The second runs it, and only after a new caller turn |
+
+**How identity checks work.** `backend/ringwell/services/customers.py` has two ways in:
+- `verify_customer` finds an existing customer, for example to change a booking. The name and phone number must both match.
+- `get_or_create_customer` is for a new booking. An unknown number is saved as a new customer. A number saved under a different name is refused, and a human will be offered.
+
+Names match if only capitals, accents, spaces or punctuation differ. Different spellings, such as "Jon" and "John", do not match. After three failures on one call, no more attempts are allowed, even with the right details. A `CallerIdentity` object on the server remembers the result for that call.
 
 **How the availability search works.** `check_availability` exists now. For each day it:
 1. checks that the day is not in the past, too far ahead, a holiday or a closed day
@@ -318,6 +327,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Offer the smallest suitable resource first | Smallest first, or any order | Two guests should not take a table for eight |
 | 2026-12-31 | Let a buffer run past closing time | Allow, or require it to fit | No customer is present during cleaning or travel |
 | 2026-12-31 | Pass the current time into services | Pass it in, or read the clock inside | Tests and evaluation can use a fixed date |
+| 2026-12-31 | Refuse a saved phone number given with a different name | Refuse and offer a human, accept, or replace the name | Accepting could let someone act as another customer. The cost is that two people sharing a phone cannot both book without help |
+| 2026-12-31 | Do not accept similar-sounding names | Exact letters, or a close match | Safer. How often speech-to-text causes false refusals must be measured in the evaluation |
+| 2026-12-31 | Accept phone numbers that are possible but not in use | Possible, or confirmed as real | The demo uses fictional numbers |
 
 ## 9. Problems log
 
@@ -342,6 +354,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - only free times within working hours, notice and capacity limits are offered
 - every empty day has the right reason
 - the database accepts every slot that the search offers
+- a caller must match both name and phone number, and has three attempts
+- a failed lookup gives the same message whether the name or the number was wrong
+- ten first calls at once from one person save one customer
 - the three demo configs are valid and book the right kind of resource
 - the models match the migrations, and migrations can be undone and reapplied
 - impossible services, hours and phone numbers are rejected by the database
@@ -355,7 +370,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files, database tables and the availability search only. Many requests arriving at once is not tested yet. No receptionist behavior is tested yet.
+These cover project setup, config files, database tables, the availability search and identity checks only. Many booking requests arriving at once are not tested yet. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
@@ -381,7 +396,9 @@ These cover project setup, config files, database tables and the availability se
 **Privacy:** use fake customer data only. Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
 
 **Known limits of the design**
-- A name and phone number are weak proof of identity.
+- A name and phone number are weak proof of identity. The limit of three attempts applies to one call, so a new call starts again.
+- Trying to book reveals whether a phone number is already saved under another name.
+- Two people who share a phone number cannot both book without a human.
 - Speech-to-text can mishear names and numbers.
 - Free LLM quotas limit how quickly the evaluation can run.
 - Free hosting sleeps when idle, so the first call may be slow.

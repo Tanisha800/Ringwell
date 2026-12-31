@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** The project structure, tooling, three demo businesses, database tables for bookings and the availability search are in place. The receptionist is not built yet.
+**Status: early development.** The project structure, tooling, three demo businesses, database tables for bookings, the availability search and customer identity checks are in place. The receptionist is not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 

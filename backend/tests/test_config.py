@@ -102,6 +102,7 @@ def test_valid_config_loads_with_the_right_values(tmp_path: Path):
         ("America/Chicago", "Chicago", "business.timezone: 'Chicago' is not a known timezone"),
         ("example-studio", "Example Studio", "business.slug: 'Example Studio' is not valid. Use"),
         ("USD", "dollars", "business.currency: 'dollars' is not valid. Use a"),
+        ("phone_region: US", "phone_region: XX", "business.phone_region: 'XX' is not a known"),
         ("open: 10:00", "open: 25:00", "hours.tuesday[0].open: Use a 24-hour time"),
         ("open: 10:00", "open: 9am", "hours.tuesday[0].open: Use a 24-hour time"),
         ("open: 10:00", "open: 19:00", "hours.tuesday[0]: The opening time must be before"),

@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from factories import PHONE
+from factories import CONFIG, PHONE
 from ringwell.config import BusinessConfig
 from ringwell.db.models import Booking, Business, Customer, Resource, Service
 from ringwell.db.session import Database
@@ -36,51 +36,6 @@ MONDAY = date(2027, 3, 1)
 TUESDAY = date(2027, 3, 2)
 NOW = datetime(2027, 2, 26, 8, tzinfo=CHICAGO)
 
-CONFIG: dict[str, Any] = {
-    "schema_version": 1,
-    "business": {
-        "slug": "example",
-        "name": "Example",
-        "greeting": "Hello.",
-        "tone": "calm",
-        "timezone": "America/Chicago",
-        "currency": "USD",
-        "phone_region": "US",
-    },
-    "hours": {
-        "monday": [{"open": "09:00", "close": "12:00"}, {"open": "13:00", "close": "15:00"}],
-        "tuesday": [{"open": "09:00", "close": "11:00"}],
-    },
-    "holidays": [{"date": "2027-03-08", "name": "Founders Day"}],
-    "services": [
-        {"key": "hour", "name": "Hour", "duration_minutes": 60, "price": {"type": "free"}},
-        {
-            "key": "buffered",
-            "name": "Buffered",
-            "duration_minutes": 60,
-            "buffer_minutes": 30,
-            "price": {"type": "free"},
-        },
-        {"key": "long", "name": "Long", "duration_minutes": 150, "price": {"type": "free"}},
-    ],
-    "resources": [
-        {"key": "ann", "name": "Ann", "type": "any", "services": ["hour", "buffered", "long"]},
-        {
-            "key": "bob",
-            "name": "Bob",
-            "type": "any",
-            "hours": {"monday": [{"open": "10:00", "close": "12:00"}]},
-            "services": ["hour"],
-        },
-    ],
-    "policies": {
-        "minimum_notice_minutes": 120,
-        "cancellation_window_hours": 24,
-        "max_days_ahead": 30,
-        "slot_interval_minutes": 60,
-    },
-}
-
 GROUPS = CONFIG | {
     "resources": [
         {"key": "big", "name": "Big", "type": "any", "capacity": 6, "services": ["hour"]},
@@ -100,18 +55,6 @@ GROUPS = CONFIG | {
 }
 
 type Check = Callable[..., Any]
-
-
-@pytest.fixture
-def save(owner_engine: Engine, delete_saved_rows: None) -> Callable[[dict[str, Any]], uuid.UUID]:
-    """Save a config and return the business's ID."""
-
-    def save_config(content: dict[str, Any]) -> uuid.UUID:
-        with Session(owner_engine) as session, session.begin():
-            sync_configs(session, [BusinessConfig.model_validate(content)])
-            return session.scalars(select(Business.id)).one()
-
-    return save_config
 
 
 @pytest.fixture
@@ -146,7 +89,7 @@ def book(owner_engine: Engine) -> Callable[..., None]:
 
 
 @pytest.fixture
-def check(database: Database, save: Check) -> Check:
+def check(database: Database, save_config: Check) -> Check:
     """Check one day through the app role, exactly as the running app will."""
     saved: dict[str, uuid.UUID] = {}
 
@@ -158,7 +101,7 @@ def check(database: Database, save: Check) -> Check:
         **options: Any,
     ) -> DayAvailability:
         if "id" not in saved:
-            saved["id"] = save(config)
+            saved["id"] = save_config(config)
         async with database.business_session(saved["id"]) as session:
             context = await BusinessContext.load(session, saved["id"], now)
             days = await check_availability(context, service_key=service, first_day=day, **options)
@@ -317,8 +260,8 @@ async def test_impossible_requests_are_explained(
         await check(**options)
 
 
-async def test_several_days_are_checked_together(database: Database, save: Check):
-    business_id = save(CONFIG)
+async def test_several_days_are_checked_together(database: Database, save_config: Check):
+    business_id = save_config(CONFIG)
     async with database.business_session(business_id) as session:
         context = await BusinessContext.load(session, business_id, NOW)
         days = await check_availability(
@@ -356,10 +299,10 @@ async def test_inactive_business_is_not_available(owner_engine: Engine, check: C
 
 
 async def test_every_offered_slot_is_accepted_by_the_database(
-    database: Database, save: Check, owner_engine: Engine
+    database: Database, save_config: Check, owner_engine: Engine
 ):
     """Book the first slot offered until the day is full. The database must never refuse."""
-    business_id = save(CONFIG)
+    business_id = save_config(CONFIG)
     booked = 0
     async with database.business_session(business_id) as session:
         context = await BusinessContext.load(session, business_id, NOW)
