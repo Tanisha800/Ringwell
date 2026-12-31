@@ -68,6 +68,26 @@ async def verify_customer(
     return customer
 
 
+async def check_new_booking_identity(
+    context: BusinessContext, identity: CallerIdentity, *, name: str, phone: str
+) -> tuple[str, str]:
+    """Check the details for a new booking without saving anything.
+
+    Returns the name and phone number to use. Refuses a number that is already saved
+    under a different name.
+    """
+    identity._check_attempts_left()
+    name = clean_name(name)
+    phone = normalize_phone(phone, _region(context))
+    customer = await _find_by_phone(context, phone)
+    if customer is None:
+        return name, phone
+    if not names_match(customer.name, name):
+        raise identity._fail()
+    identity.customer_id = customer.id
+    return customer.name, phone
+
+
 async def get_or_create_customer(
     context: BusinessContext, identity: CallerIdentity, *, name: str, phone: str
 ) -> Customer:

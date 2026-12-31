@@ -45,3 +45,5 @@ src = [".", "tests"]
 
 [tool.ruff.lint]
 extend-select = ["B", "I", "UP"]
+# A wrong type from a caller or the LLM is bad input, not a programming mistake.
+ignore = ["TRY004"]

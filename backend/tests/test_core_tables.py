@@ -152,4 +152,5 @@ def test_app_role_can_change_bookings_but_not_business_settings(session: Session
         "working_hours": {"SELECT"},
         "customers": {"SELECT", "INSERT", "UPDATE"},
         "bookings": {"SELECT", "INSERT", "UPDATE"},
+        "pending_actions": {"SELECT", "INSERT", "UPDATE"},
     }

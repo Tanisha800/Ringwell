@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, three demo businesses, database tables for bookings, the availability search and customer identity checks in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks and two-step booking in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -26,6 +26,9 @@
 | `backend/ringwell/db/sync.py` | Copies the config files into the database |
 | `backend/ringwell/services/availability.py` | Finds open slots |
 | `backend/ringwell/services/customers.py` | Matches callers to customers and checks identity |
+| `backend/ringwell/services/bookings.py` | Prepares and confirms bookings |
+| `backend/ringwell/services/booking_fields.py` | Checks answers to the business's extra questions |
+| `backend/ringwell/services/call.py` | What the server remembers about one call |
 | `backend/ringwell/services/context.py` | Loads the business, its config and the current time |
 | `backend/ringwell/services/errors.py` | Problems that can be explained to a caller |
 | `backend/migrations/` | Database changes, in order |
@@ -41,13 +44,14 @@
 | `backend/tests/test_sync.py` | Checks that the database follows the config files |
 | `backend/tests/test_availability.py` | Checks that only real, bookable slots are offered |
 | `backend/tests/test_customers.py` | Checks customer matching and identity rules |
+| `backend/tests/test_bookings.py` | Checks confirmation, retries and last-moment conflicts |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML files, their validation and sync, the core and bookings tables in PostgreSQL, and the availability and identity parts of the service layer exist so far.*
+*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, and the service layer for finding and creating bookings exist so far.*
 
 ```mermaid
 flowchart TD
@@ -86,10 +90,10 @@ flowchart TD
 3. The caller asks for a service and a day. The agent works out the date from the current date in the business's timezone.
 4. `check_availability` in `backend/ringwell/services/availability.py` returns open slots. *(Built.)* The agent will offer only those slots.
 5. The agent collects name, phone number and the extra fields in the config.
-6. The first `create_booking` call checks the details and saves a pending action. It does not book anything.
+6. The first `create_booking` call will run `prepare_booking` in `backend/ringwell/services/bookings.py`. It checks the details and saves a pending action. It does not book anything. *(Built, except the tool.)*
 7. The agent reads everything back and asks for a yes.
-8. After the caller replies, a second `create_booking` call runs the pending action.
-9. PostgreSQL accepts the booking, or rejects it if the slot was just taken. If rejected, the agent offers other slots.
+8. After the caller replies, a second `create_booking` call will run `confirm_booking`, which checks everything again and books. *(Built, except the tool.)*
+9. PostgreSQL accepts the booking, or rejects it if the slot was just taken. *(Built.)* If rejected, the agent will offer other slots.
 10. The transcript, tool calls and delays are saved.
 
 ## 4. Tech choices
@@ -148,6 +152,7 @@ There are two databases: `ringwell` for development and `ringwell_test` for test
 | `working_hours` | Weekly hours in local time | Business, and optionally a resource | Read |
 | `customers` | Name and phone | Business | Read, add, update |
 | `bookings` | Start, end, buffer end, status, extra fields, idempotency key | Customer, service and resource | Read, add, update |
+| `pending_actions` | A prepared change, when it was prepared, when it expires, the booking it made | Call, and the booking once made | Read, add, update |
 
 Constraints:
 - Every table except `businesses` has a `business_id` that cannot be empty.
@@ -160,6 +165,8 @@ Constraints:
 
 A resource with no rows in `working_hours` follows the business hours. Holidays, FAQs and policies stay in the `config` column.
 
+`pending_actions.call_id` will become a foreign key when the `calls` table is built.
+
 ### Planned tables
 
 | Table | Holds | Belongs to |
@@ -168,7 +175,6 @@ A resource with no rows in `working_hours` follows the business hours. Holidays,
 | `transcript_turns` | What was said, and the delays | Call |
 | `tool_calls` | Tool name, arguments, result, duration | Call and turn |
 | `callback_requests` | Reason and summary for a human | Call |
-| `pending_actions` | Changes waiting for a yes | Call |
 
 ### The rule that prevents double-booking
 
@@ -265,7 +271,7 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 
 ## 7. How the hard problems are handled
 
-*Mostly planned. The exclusion constraint, the unique idempotency key, row-level security, the restricted app role and the foreign keys that include the business exist now. The search for open slots and the identity checks also exist. The part that creates bookings does not.*
+*Built for new bookings. Changing and cancelling bookings, and the agent that uses all this, are planned.*
 
 | Problem | Approach |
 |---|---|
@@ -274,6 +280,19 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 | Data isolation | The server session sets `business_id`. Row-level security blocks other businesses' rows if a query forgets the filter |
 | Identity | The service layer requires a matching name and phone number before showing or changing a booking |
 | Confirmation | The first call only prepares a change. The second runs it, and only after a new caller turn |
+
+**How two-step booking works.** Both steps are in `backend/ringwell/services/bookings.py`.
+
+`prepare_booking` checks the extra answers, the caller's identity and the slot. It saves the exact details in `pending_actions` and returns them for the read-back. It does not reserve the time or save a customer. Preparing again on the same call replaces the earlier version.
+
+`confirm_booking` then runs these checks in one transaction:
+1. The action belongs to this call. If it was already used, the same booking is returned.
+2. It is less than 10 minutes old.
+3. The caller has spoken since it was prepared. `CallState` counts this on the server.
+4. Everything still matches what was read back, including the price and the resource. Another resource is never swapped in without asking.
+5. The booking is saved with the pending action's ID as its idempotency key.
+
+**When two calls want the same slot.** Bookings for one resource take turns using a PostgreSQL advisory lock, so the second caller sees the first booking and is offered other times. If something skips the lock, the exclusion constraint still refuses the row.
 
 **How identity checks work.** `backend/ringwell/services/customers.py` has two ways in:
 - `verify_customer` finds an existing customer, for example to change a booking. The name and phone number must both match.
@@ -330,6 +349,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Refuse a saved phone number given with a different name | Refuse and offer a human, accept, or replace the name | Accepting could let someone act as another customer. The cost is that two people sharing a phone cannot both book without help |
 | 2026-12-31 | Do not accept similar-sounding names | Exact letters, or a close match | Safer. How often speech-to-text causes false refusals must be measured in the evaluation |
 | 2026-12-31 | Accept phone numbers that are possible but not in use | Possible, or confirmed as real | The demo uses fictional numbers |
+| 2026-12-31 | Do not reserve the slot during the read-back | Check again when confirming, or hold the slot | Simple, and abandoned calls leave nothing blocked. The slot can be lost while the caller decides |
+| 2026-12-31 | Require a new yes if anything changed | Ask again, or book with the new details | The caller agreed to what they heard, including the price |
+| 2026-12-31 | Take turns on each resource when booking | Lock first, or rely only on the constraint | Two inserts at the same moment can deadlock. The constraint stays as the final guard |
 
 ## 9. Problems log
 
@@ -354,6 +376,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - only free times within working hours, notice and capacity limits are offered
 - every empty day has the right reason
 - the database accepts every slot that the search offers
+- preparing books nothing, and confirming needs the caller to speak first
+- repeating a confirmation, even ten times at once, makes one booking
+- a lost slot, a changed price or an expired read-back stops the booking
 - a caller must match both name and phone number, and has three attempts
 - a failed lookup gives the same message whether the name or the number was wrong
 - ten first calls at once from one person save one customer
@@ -370,7 +395,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files, database tables, the availability search and identity checks only. Many booking requests arriving at once are not tested yet. No receptionist behavior is tested yet.
+These cover project setup, config files, database tables, the availability search, identity checks and new bookings only. Many different callers booking the same slot at once is not tested yet. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 

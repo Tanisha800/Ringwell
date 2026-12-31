@@ -11,6 +11,7 @@ from ringwell.db.models import (
     Booking,
     Business,
     Customer,
+    PendingAction,
     Resource,
     ResourceService,
     Service,
@@ -128,6 +129,17 @@ def fill_business(session: Session, slug: str) -> Business:
             ends_at=end,
             blocked_until=end,
             idempotency_key=uuid.uuid4(),
+        ),
+    )
+    add(
+        session,
+        PendingAction(
+            business_id=business.id,
+            call_id=uuid.uuid4(),
+            action="create",
+            details={},
+            prepared_at_turn=1,
+            expires_at=end,
         ),
     )
     return business

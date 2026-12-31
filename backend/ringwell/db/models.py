@@ -184,6 +184,7 @@ class Booking(HasId, BelongsToBusiness, Base):
             ["business_id", "resource_id"], ["resources.business_id", "resources.id"]
         ),
         UniqueConstraint("business_id", "idempotency_key"),
+        UniqueConstraint("business_id", "id"),
         CheckConstraint("status IN ('confirmed', 'cancelled')", name="status_valid"),
         # These also keep the range below from being empty. An empty range overlaps nothing,
         # so it would slip past the exclusion constraint.
@@ -212,4 +213,34 @@ class Booking(HasId, BelongsToBusiness, Base):
     extra_fields: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     # The same request always sends the same key, so a retry cannot book twice.
     idempotency_key: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class PendingAction(HasId, BelongsToBusiness, Base):
+    """A change that has been prepared and read back, but not yet agreed to.
+
+    Its ID becomes the booking's idempotency key, so running it twice cannot book twice.
+    """
+
+    __tablename__ = "pending_actions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["business_id", "booking_id"], ["bookings.business_id", "bookings.id"]
+        ),
+        CheckConstraint("action IN ('create', 'reschedule', 'cancel')", name="action_valid"),
+        CheckConstraint(
+            "used_at IS NULL OR booking_id IS NOT NULL", name="used_action_has_a_booking"
+        ),
+        Index(None, "business_id", "call_id"),
+    )
+
+    call_id: Mapped[uuid.UUID]
+    action: Mapped[str]
+    # Exactly what was read back to the caller.
+    details: Mapped[dict[str, Any]]
+    # How many times the caller had spoken when this was prepared.
+    prepared_at_turn: Mapped[int]
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None]
+    booking_id: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
