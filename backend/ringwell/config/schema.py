@@ -17,6 +17,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PlainSerializer,
     StringConstraints,
     field_validator,
     model_validator,
@@ -74,7 +75,12 @@ Slug = Annotated[
     StringConstraints(max_length=60),
     _matches(r"[a-z0-9]+(-[a-z0-9]+)*", "Use lowercase letters, numbers and single hyphens"),
 ]
-ClockTime = Annotated[time, BeforeValidator(_parse_time)]
+# Written back in the same format it is read, so a saved config can be loaded again.
+ClockTime = Annotated[
+    time,
+    BeforeValidator(_parse_time),
+    PlainSerializer(lambda value: value.strftime("%H:%M"), return_type=str, when_used="json"),
+]
 
 
 class ConfigModel(BaseModel):

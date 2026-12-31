@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, three demo business configs and database tables for bookings in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, database tables for bookings and three demo businesses in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -23,6 +23,7 @@
 | `backend/ringwell/config/` | Business config format, file loader and command-line check |
 | `backend/ringwell/db/models.py` | Database tables |
 | `backend/ringwell/db/session.py` | Database access tied to one business |
+| `backend/ringwell/db/sync.py` | Copies the config files into the database |
 | `backend/migrations/` | Database changes, in order |
 | `docker-compose.yml` | Runs PostgreSQL locally |
 | `database/init/01_roles_and_databases.sql` | Creates the two database roles and two databases |
@@ -33,13 +34,14 @@
 | `backend/tests/test_core_tables.py` | Checks tables, constraints, permissions and migrations |
 | `backend/tests/test_bookings_table.py` | Checks that the database refuses double-bookings |
 | `backend/tests/test_isolation.py` | Checks that a session cannot reach another business's rows |
+| `backend/tests/test_sync.py` | Checks that the database follows the config files |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML validation and the core and bookings tables in PostgreSQL exist so far.*
+*Mostly planned. Only the YAML files, their validation and sync, and the core and bookings tables in PostgreSQL exist so far.*
 
 ```mermaid
 flowchart TD
@@ -128,7 +130,7 @@ There are two databases: `ringwell` for development and `ringwell_test` for test
 
 ### Tables that exist now
 
-`backend/ringwell/db/models.py` defines them, and the files in `backend/migrations/versions/` create them. They are empty until config sync is built.
+`backend/ringwell/db/models.py` defines them, and the files in `backend/migrations/versions/` create them.
 
 | Table | Holds | Belongs to | App role may |
 |---|---|---|---|
@@ -241,7 +243,18 @@ Counting starts at 0, so `services[0]` is the first service. Checks that compare
 
 **Matching group size to capacity.** A field with `matches_capacity: true` holds a number that must fit the resource, such as the number of guests at a table. The setting is read and checked now. Using it during booking is planned.
 
-**Adding a business (planned):** write a file, check it, then sync it to the database. Items removed from the file will be deactivated rather than deleted, so old bookings stay valid.
+**Adding a business.** No code changes are needed:
+1. Write a file in `businesses/`, using an existing one as a guide.
+2. Check it with the command above.
+3. From `backend/`, run `uv run python -m ringwell.db.sync ../businesses`.
+
+**How sync works.** `sync_configs` in `backend/ringwell/db/sync.py` makes the database match the files:
+- Every file is checked first. If one is invalid, nothing changes for any business.
+- Services and resources are matched by `key`, and businesses by `slug`. Changing a key or slug therefore creates a new item and deactivates the old one.
+- Anything missing from the files is deactivated, not deleted. Adding it back reactivates the same row.
+- Syncing the same files again changes nothing.
+
+Existing bookings are left alone. If a staff member is removed, their upcoming bookings stay confirmed, and someone must move them by hand. Sync does not warn about this yet.
 
 ## 7. How the hard problems are handled
 
@@ -286,6 +299,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Keep cancelled bookings | Keep, or delete | They are a record of what happened. The app role cannot delete bookings |
 | 2026-12-31 | Choose the business for one transaction at a time | Per transaction, or per connection | Connections are shared, so a longer setting could leak to another caller |
 | 2026-12-31 | Use async database access in the app | Async, or normal | Voice calls and web requests can wait for the database without blocking each other |
+| 2026-12-31 | Deactivate items removed from a file | Deactivate, or delete | Old bookings still need the service and resource they used |
+| 2026-12-31 | Sync all businesses together or not at all | All together, or one at a time | A half-finished sync is harder to understand and repair |
 
 ## 9. Problems log
 
@@ -304,6 +319,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - required database settings cannot be blank, and passwords are hidden when settings are printed
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
+- sync saves every business, updates the same rows, and changes nothing when run again
+- removed items are deactivated, can return, and do not affect existing bookings
+- one invalid file stops the whole sync
 - the three demo configs are valid and book the right kind of resource
 - the models match the migrations, and migrations can be undone and reapplied
 - impossible services, hours and phone numbers are rejected by the database

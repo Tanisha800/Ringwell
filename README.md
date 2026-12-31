@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** The project structure, tooling, three demo business configs and database tables for bookings are in place. The receptionist is not built yet.
+**Status: early development.** The project structure, tooling, database tables for bookings and three demo businesses are in place. The receptionist is not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
@@ -36,6 +36,14 @@ You need [uv](https://docs.astral.sh/uv/), git and Docker. uv installs Python 3.
    ```bash
    uv run alembic upgrade head
    ```
+
+6. Load the businesses. Run this again after changing a config file:
+
+   ```bash
+   uv run python -m ringwell.db.sync ../businesses
+   ```
+
+   A business with no file in the folder is deactivated, so always pass the whole folder.
 
 PostgreSQL uses port 5433, so it does not clash with one already on 5432. Set `DB_PORT` in `.env` to use another port.
 

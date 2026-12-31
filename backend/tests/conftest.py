@@ -98,16 +98,22 @@ def second(session: Session) -> Business:
 
 
 @pytest.fixture
-def saved_businesses(owner_engine: Engine, migrations: Config) -> Iterator[list[uuid.UUID]]:
-    """Two businesses with a row in every table, saved so that other connections see them."""
-    with Session(owner_engine) as session:
-        ids = [fill_business(session, slug).id for slug in ("saved-one", "saved-two")]
-        session.commit()
-    yield ids
+def delete_saved_rows(owner_engine: Engine, migrations: Config) -> Iterator[None]:
+    """Clean up after a test that commits its changes."""
+    yield
     with owner_engine.begin() as connection:
         # Not TRUNCATE, which would wait for every open connection that has read the table.
         for table in reversed(Base.metadata.sorted_tables):
             connection.execute(table.delete())
+
+
+@pytest.fixture
+def saved_businesses(owner_engine: Engine, delete_saved_rows: None) -> list[uuid.UUID]:
+    """Two businesses with a row in every table, saved so that other connections see them."""
+    with Session(owner_engine) as session:
+        ids = [fill_business(session, slug).id for slug in ("saved-one", "saved-two")]
+        session.commit()
+    return ids
 
 
 @pytest.fixture
