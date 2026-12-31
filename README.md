@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** The project structure, tooling, local database and three demo business configs are in place. The receptionist is not built yet.
+**Status: early development.** The project structure, tooling, three demo business configs and core database tables are in place. The receptionist is not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
@@ -29,6 +29,12 @@ You need [uv](https://docs.astral.sh/uv/), git and Docker. uv installs Python 3.
    ```bash
    cd backend
    uv sync
+   ```
+
+5. Create the database tables. Run this again after pulling new migrations:
+
+   ```bash
+   uv run alembic upgrade head
    ```
 
 PostgreSQL uses port 5433, so it does not clash with one already on 5432. Set `DB_PORT` in `.env` to use another port.
@@ -61,6 +67,7 @@ It prints every problem with its location, or confirms that the file is valid. T
 |---|---|
 | `businesses/` | One config file for each business |
 | `backend/ringwell/` | Python package |
+| `backend/migrations/` | Database changes, in order |
 | `backend/tests/` | Tests |
 | `database/init/` | SQL that creates the database roles and databases |
 | `docker-compose.yml` | Local PostgreSQL |

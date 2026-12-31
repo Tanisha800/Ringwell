@@ -1,0 +1,167 @@
+"""Database tables.
+
+Every table except businesses has a business_id. Foreign keys between those tables
+include it, so a row can never point to another business's data.
+"""
+
+import uuid
+from datetime import datetime, time
+from decimal import Decimal
+from typing import Any, ClassVar
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    MetaData,
+    Numeric,
+    SmallInteger,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    # Predictable names let later migrations refer to a constraint.
+    metadata = MetaData(
+        naming_convention={
+            "pk": "pk_%(table_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_N_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+            "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+        }
+    )
+    type_annotation_map: ClassVar = {
+        str: Text,
+        datetime: DateTime(timezone=True),
+        dict[str, Any]: JSONB,
+    }
+
+
+class HasId:
+    """A time-ordered random ID, created by PostgreSQL."""
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=func.uuidv7(), sort_order=-2
+    )
+
+
+class BelongsToBusiness:
+    business_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("businesses.id"), sort_order=-1)
+
+
+class Business(HasId, Base):
+    __tablename__ = "businesses"
+
+    slug: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str]
+    timezone: Mapped[str]
+    # The whole validated config file. FAQs, holidays and policies are read from here.
+    config: Mapped[dict[str, Any]]
+    # Identifies the exact config version, so a call can record which one it used.
+    config_hash: Mapped[str]
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Service(HasId, BelongsToBusiness, Base):
+    __tablename__ = "services"
+    __table_args__ = (
+        UniqueConstraint("business_id", "key"),
+        # Lets other tables refer to the business and service together.
+        UniqueConstraint("business_id", "id"),
+        CheckConstraint("duration_minutes > 0", name="duration_positive"),
+        CheckConstraint("buffer_minutes >= 0", name="buffer_not_negative"),
+        CheckConstraint(
+            "(price_type IN ('fixed', 'from') AND price_amount IS NOT NULL AND price_amount > 0)"
+            " OR (price_type IN ('free', 'on_request') AND price_amount IS NULL)",
+            name="price_amount_matches_type",
+        ),
+    )
+
+    key: Mapped[str]
+    name: Mapped[str]
+    duration_minutes: Mapped[int]
+    buffer_minutes: Mapped[int]
+    price_type: Mapped[str]
+    price_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
+class Resource(HasId, BelongsToBusiness, Base):
+    __tablename__ = "resources"
+    __table_args__ = (
+        UniqueConstraint("business_id", "key"),
+        UniqueConstraint("business_id", "id"),
+        CheckConstraint("capacity > 0", name="capacity_positive"),
+    )
+
+    key: Mapped[str]
+    name: Mapped[str]
+    type: Mapped[str]
+    capacity: Mapped[int]
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
+class ResourceService(BelongsToBusiness, Base):
+    """Says that a resource offers a service."""
+
+    __tablename__ = "resource_services"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["business_id", "resource_id"], ["resources.business_id", "resources.id"]
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "service_id"], ["services.business_id", "services.id"]
+        ),
+    )
+
+    resource_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    service_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+
+
+class WorkingHours(HasId, BelongsToBusiness, Base):
+    """One opening period, in the business's local time.
+
+    Rows without a resource_id are the business's own hours. A resource with no rows
+    follows those hours.
+    """
+
+    __tablename__ = "working_hours"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["business_id", "resource_id"], ["resources.business_id", "resources.id"]
+        ),
+        UniqueConstraint(
+            "business_id", "resource_id", "weekday", "opens", postgresql_nulls_not_distinct=True
+        ),
+        CheckConstraint("weekday BETWEEN 0 AND 6", name="weekday_valid"),
+        CheckConstraint("opens < closes", name="opens_before_closes"),
+    )
+
+    resource_id: Mapped[uuid.UUID | None]
+    # 0 is Monday, the same as Python's date.weekday().
+    weekday: Mapped[int] = mapped_column(SmallInteger)
+    opens: Mapped[time]
+    closes: Mapped[time]
+
+
+class Customer(HasId, BelongsToBusiness, Base):
+    __tablename__ = "customers"
+    __table_args__ = (
+        UniqueConstraint("business_id", "phone"),
+        UniqueConstraint("business_id", "id"),
+        CheckConstraint("btrim(name) <> ''", name="name_not_blank"),
+        CheckConstraint(r"phone ~ '^\+[1-9][0-9]{6,14}$'", name="phone_is_e164"),
+    )
+
+    name: Mapped[str]
+    # E.164 format, such as +15555550123.
+    phone: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, local database and three demo business configs in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, three demo business configs and core database tables in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -21,19 +21,22 @@
 | `backend/ringwell/` | Python package. It holds the version number and settings so far |
 | `backend/ringwell/settings.py` | Reads the database settings |
 | `backend/ringwell/config/` | Business config format, file loader and command-line check |
+| `backend/ringwell/db/models.py` | Database tables |
+| `backend/migrations/` | Database changes, in order |
 | `docker-compose.yml` | Runs PostgreSQL locally |
 | `database/init/01_roles_and_databases.sql` | Creates the two database roles and two databases |
 | `backend/tests/test_database_roles.py` | Checks what the app role can and cannot do |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
+| `backend/tests/test_core_tables.py` | Checks tables, constraints, permissions and migrations |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Mostly planned. Only an empty local PostgreSQL database and the YAML validation exist so far.*
+*Mostly planned. Only the YAML validation and the core PostgreSQL tables exist so far.*
 
 ```mermaid
 flowchart TD
@@ -93,6 +96,7 @@ flowchart TD
 | pydantic-settings | Checks settings at startup and hides passwords when printed | Reading environment variables by hand | One extra package |
 | YAML and Pydantic | Readable files with strict checks | JSON, an admin form | Editing YAML suits technical users |
 | tzdata | Gives every computer the same timezone list | The operating system's own list | Needs occasional updates |
+| SQLAlchemy and Alembic | Mature database access and migrations | Raw SQL | Some PostgreSQL features still need hand-written SQL |
 | Ruff | Checks and formats code with one fast tool | Flake8 with Black | Does not check types |
 
 **Chosen but not installed yet**
@@ -103,7 +107,6 @@ flowchart TD
 | Deepgram | One provider for both speech directions, and free starting credit | Separate providers | One outage affects listening and speaking |
 | Gemini Flash-Lite by default, Groq optional | Highest reported free daily quota of the options checked | Larger Flash models | A smaller model may follow instructions less reliably |
 | FastAPI | Works well with Pydantic and async Python | Django, Flask | Fewer built-in features, such as an admin site |
-| SQLAlchemy and Alembic | Mature database access and migrations | Raw SQL | Some PostgreSQL features still need hand-written SQL |
 | Next.js, TypeScript, Tailwind | One app for the call page and dashboard | Plain React with Vite | More framework than a small site needs |
 
 ## 5. Database
@@ -120,31 +123,40 @@ These exist now. `database/init/01_roles_and_databases.sql` creates them when Po
 
 There are two databases: `ringwell` for development and `ringwell_test` for tests, so tests never touch development data.
 
-### Tables
+### Tables that exist now
 
-*Planned.*
+`backend/ringwell/db/models.py` defines them, and `backend/migrations/versions/0001_create_core_tables.py` creates them. They are empty until config sync is built.
+
+| Table | Holds | Belongs to | App role may |
+|---|---|---|---|
+| `businesses` | Slug, name, timezone, the whole validated config | None | Read |
+| `services` | Name, duration, buffer, price | Business | Read |
+| `resources` | Name, type, capacity | Business | Read |
+| `resource_services` | Which resource offers which service | Resource and service | Read |
+| `working_hours` | Weekly hours in local time | Business, and optionally a resource | Read |
+| `customers` | Name and phone | Business | Read, add, update |
+
+Constraints:
+- Every table except `businesses` has a `business_id` that cannot be empty.
+- Foreign keys between these tables include `business_id`, so a row cannot point to another business's data.
+- A phone number is unique within one business, and must be in international format, such as `+15555550123`.
+- Services need a positive duration and a price that matches its type. Resources need a positive capacity.
+- Opening time must be before closing time, and weekday 0 is Monday.
+
+A resource with no rows in `working_hours` follows the business hours. Holidays, FAQs and policies stay in the `config` column.
+
+### Planned tables
 
 | Table | Holds | Belongs to |
 |---|---|---|
-| `businesses` | Name, timezone, validated config | None |
-| `services` | Name, duration, buffer, price | Business |
-| `resources` | Name, type, capacity | Business |
-| `resource_services` | Which resource offers which service | Resource and service |
-| `working_hours` | Weekly hours | Business, and optionally a resource |
-| `customers` | Name and phone | Business |
-| `bookings` | Time, status, extra fields as JSONB | Customer, service and resource |
+| `bookings` | Time, status, extra fields as JSONB, idempotency key | Customer, service and resource |
 | `calls` | Channel, start, end, outcome | Business |
 | `transcript_turns` | What was said, and the delays | Call |
 | `tool_calls` | Tool name, arguments, result, duration | Call and turn |
 | `callback_requests` | Reason and summary for a human | Call |
 | `pending_actions` | Changes waiting for a yes | Call |
 
-Key constraints:
-- Every table except `businesses` has a `business_id`.
-- One resource cannot have two overlapping bookings. Cancelled bookings are ignored.
-- A phone number is unique within one business.
-- An idempotency key is unique within one business.
-- Foreign keys include `business_id`, so a row cannot point to another business's data.
+Planned constraints: one resource cannot have two overlapping bookings unless one is cancelled, and an idempotency key is unique within one business.
 
 ## 6. Config system
 
@@ -199,7 +211,7 @@ Counting starts at 0, so `services[0]` is the first service. Checks that compare
 
 ## 7. How the hard problems are handled
 
-*Planned, except for the restricted app role that data isolation depends on.*
+*Mostly planned. For data isolation, the restricted app role and the foreign keys that include the business exist now.*
 
 | Problem | Approach |
 |---|---|
@@ -232,12 +244,17 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Reject repeated keys in a file | Reject, or keep the last one | Keeping the last one hides mistakes |
 | 2026-12-31 | Keep hours within one day | Same day only, or past midnight | Simpler slot rules. Closing at or after midnight is not supported |
 | 2026-12-31 | Test that the code mentions no business name or type | Automatic test, or code review only | The main promise of the project should not depend on someone noticing |
+| 2026-12-31 | Include `business_id` in foreign keys | Include it, or use the row ID only | The database itself rejects links between two businesses |
+| 2026-12-31 | Let the app read business settings but not change them | Read only, or full access | A bug or misled LLM cannot change prices or hours. Config sync will use the owner role |
+| 2026-12-31 | Use UUIDv7 IDs | UUIDv7, or counting numbers | IDs do not reveal how many bookings exist, and still sort by time |
+| 2026-12-31 | Keep holidays, FAQs and policies in the config column | JSONB, or a table for each | They are read as a whole and nothing links to them |
 
 ## 9. Problems log
 
 | Date | Symptom | Cause | Fix | Lesson |
 |---|---|---|---|---|
 | 2026-12-31 | `pnpm --version` fails and asks for Node 22.13 or newer | The development machine has Node 21.7.3 | Open. Upgrade Node before frontend work starts | Check tool versions before starting a phase |
+| 2026-12-31 | Many table tests failed because the tables were missing | The test that undoes migrations saved its changes, because Alembic had started its own transaction | Start a transaction first and roll it back after the test | Tests that change shared state must prove they put it back. Two tests had also passed on an empty database, so they now check that the tables exist |
 
 ## 10. Testing and evaluation
 
@@ -250,9 +267,13 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the owner role can enable the extension that the booking constraint needs
 - invalid configs are rejected, and the message names the field and the reason
 - the three demo configs are valid and book the right kind of resource
+- the models match the migrations, and migrations can be undone and reapplied
+- impossible services, hours and phone numbers are rejected by the database
+- a resource cannot be linked to another business's service
+- the app role can change customers but not business settings
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, database setup and config files only. No receptionist behavior is tested yet.
+These cover project setup, config files and database tables only. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
@@ -269,7 +290,7 @@ These cover project setup, database setup and config files only. No receptionist
 
 **In place now:**
 - `.gitignore` excludes `.env` files and private notes. A test fails if `.env.example` contains a value. It does not scan other files for secrets.
-- The database has a restricted role, ready for the app, that owns nothing.
+- The database has a restricted role, ready for the app, that owns nothing and cannot change business settings.
 - Local PostgreSQL accepts connections only from the same computer.
 
 **Planned:** row-level security, an admin login, call limits and automatic deletion of demo data.
@@ -296,6 +317,7 @@ These cover project setup, database setup and config files only. No receptionist
 | JSONB | A PostgreSQL column type for structured data with flexible fields |
 | LLM | Large language model, which understands and writes text |
 | p95 delay | 95% of delays are at or below this value |
+| Migration | A saved, ordered change to the database tables |
 | Pending action | A prepared change waiting for the caller's yes |
 | Role | A database login with its own permissions |
 | Resource | Anything that can be booked, such as a person or a table |
