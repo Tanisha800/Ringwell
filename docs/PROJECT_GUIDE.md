@@ -1,0 +1,203 @@
+# Ringwell project guide
+
+**Status on 2026-12-31: design approved, no application code yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+
+## 1. Summary
+
+**Problem.** Small businesses that run on appointments miss calls when staff are busy. Building a separate phone assistant for each kind of business is slow and repetitive.
+
+**Users.**
+- Callers who want to book, change or cancel an appointment, or ask a question
+- Business staff who follow up on callback requests
+- An admin who reviews calls
+
+**30-second summary.** Ringwell is a voice AI receptionist. A caller picks a business on a web page and talks to it. One codebase serves every business, and all business details live in a config file. The database, not the AI, prevents double-booking and keeps each business's data separate. *(Planned)*
+
+**What exists now:** this guide and a `.gitignore`.
+
+## 2. Architecture
+
+*Planned. Nothing in this diagram is built yet.*
+
+```mermaid
+flowchart TD
+    Caller["Caller in browser"] --> Web["Next.js web app"]
+    Admin["Admin"] --> Web
+    Web -->|"token, text chat, dashboard"| API["FastAPI backend"]
+    Web <-->|"live audio"| LK["LiveKit Cloud"]
+    LK <--> Voice["Voice agent"]
+    Voice <--> DG["Deepgram speech services"]
+    Voice --> LLM["Gemini or Groq LLM"]
+    API --> LLM
+    Voice --> Services["Shared service layer"]
+    API --> Services
+    Services --> DB[("PostgreSQL")]
+    YAML["Business YAML files"] -->|"validate and sync"| DB
+```
+
+| Part | Job |
+|---|---|
+| Web app | Call page and admin dashboard |
+| FastAPI backend | Session tokens, text chat, dashboard data |
+| LiveKit Cloud | Carries live audio between browser and agent |
+| Voice agent | Runs the conversation and calls tools |
+| Deepgram | Turns speech into text and text into speech |
+| LLM | Understands the caller and chooses tools |
+| Service layer | All booking rules, shared by every channel |
+| PostgreSQL | Stores data and enforces the most important rules |
+| YAML files | Describe each business |
+
+## 3. One booking call, step by step
+
+*Planned. Real file and function names will be added as each step is built.*
+
+1. The caller picks a business. The server creates a session tied to that business.
+2. The agent greets the caller and says it is an AI assistant and that the call is transcribed.
+3. The caller asks for a service and a day. The agent works out the date from the current date in the business's timezone.
+4. `check_availability` returns open slots. The agent offers only those slots.
+5. The agent collects name, phone number and the extra fields in the config.
+6. The first `create_booking` call checks the details and saves a pending action. It does not book anything.
+7. The agent reads everything back and asks for a yes.
+8. After the caller replies, a second `create_booking` call runs the pending action.
+9. PostgreSQL accepts the booking, or rejects it if the slot was just taken. If rejected, the agent offers other slots.
+10. The transcript, tool calls and delays are saved.
+
+## 4. Tech choices
+
+These are chosen but not yet installed.
+
+| Choice | Why | Alternatives | Trade-off |
+|---|---|---|---|
+| LiveKit Agents | Handles live audio, turns and interruptions | Pipecat, custom WebRTC | Ties the voice layer to one framework |
+| Deepgram | One provider for both speech directions, and free starting credit | Separate providers | One outage affects listening and speaking |
+| Gemini Flash-Lite by default, Groq optional | Highest reported free daily quota of the options checked | Larger Flash models | A smaller model may follow instructions less reliably |
+| FastAPI | Works well with Pydantic and async Python | Django, Flask | Fewer built-in features, such as an admin site |
+| PostgreSQL | Exclusion constraints and row-level security enforce key rules | SQLite, MySQL | Needs a running server |
+| SQLAlchemy and Alembic | Mature database access and migrations | Raw SQL | Some PostgreSQL features still need hand-written SQL |
+| Next.js, TypeScript, Tailwind | One app for the call page and dashboard | Plain React with Vite | More framework than a small site needs |
+| YAML and Pydantic | Readable files with strict checks | JSON, an admin form | Editing YAML suits technical users |
+
+## 5. Database
+
+*Planned.*
+
+| Table | Holds | Belongs to |
+|---|---|---|
+| `businesses` | Name, timezone, validated config | None |
+| `services` | Name, duration, buffer, price | Business |
+| `resources` | Name, type, capacity | Business |
+| `resource_services` | Which resource offers which service | Resource and service |
+| `working_hours` | Weekly hours | Business, and optionally a resource |
+| `customers` | Name and phone | Business |
+| `bookings` | Time, status, extra fields as JSONB | Customer, service and resource |
+| `calls` | Channel, start, end, outcome | Business |
+| `transcript_turns` | What was said, and the delays | Call |
+| `tool_calls` | Tool name, arguments, result, duration | Call and turn |
+| `callback_requests` | Reason and summary for a human | Call |
+| `pending_actions` | Changes waiting for a yes | Call |
+
+Key constraints:
+- Every table except `businesses` has a `business_id`.
+- One resource cannot have two overlapping bookings. Cancelled bookings are ignored.
+- A phone number is unique within one business.
+- An idempotency key is unique within one business.
+- Foreign keys include `business_id`, so a row cannot point to another business's data.
+
+## 6. Config system
+
+*Planned.* Each business will be one YAML file containing:
+
+- Name, greeting, tone, timezone, hours and holidays
+- Services with duration and price
+- Resources with a free-text type, capacity, hours and services offered
+- Extra booking fields and the question to ask for each
+- Booking policies
+- FAQs, handoff rules and forbidden topics
+
+Unknown fields and broken references will be rejected with the file, field and reason.
+
+**Adding a business (planned):** copy an example file, edit it, validate it, then sync it to the database. Items removed from the file are deactivated rather than deleted, so old bookings stay valid.
+
+## 7. How the hard problems are handled
+
+*Planned. None of these are built or tested yet.*
+
+| Problem | Approach |
+|---|---|
+| Double-booking | A PostgreSQL exclusion constraint rejects overlapping times for one resource, even when requests arrive together |
+| Retries | The pending action's ID is the idempotency key, so a repeated call returns the same booking |
+| Data isolation | The server session sets `business_id`. Row-level security blocks other businesses' rows if a query forgets the filter |
+| Identity | The service layer requires a matching name and phone number before showing or changing a booking |
+| Confirmation | The first call only prepares a change. The second runs it, and only after a new caller turn |
+
+One limit: code can check that the caller replied, but the LLM judges whether the reply was a clear yes.
+
+## 8. Decision log
+
+| Date | Decision | Options considered | Reason |
+|---|---|---|---|
+| 2026-12-31 | Keep all business details in config | Config, or code per business | A new business should need no code change |
+| 2026-12-31 | Prevent double-booking in the database | Database constraint, or application check only | An application check can fail when requests arrive together |
+| 2026-12-31 | Make resource type free text | Free text, or a fixed list | A fixed list would need a code change for a new kind of business |
+| 2026-12-31 | Prepare, then confirm, every change | Two-step action, or prompt instruction only | Code can enforce the step order, while a prompt cannot |
+| 2026-12-31 | Add row-level security | Query filters only, or filters plus database rules | A missed filter should not expose another business's data |
+| 2026-12-31 | Use Deepgram Flux to detect the end of a turn | Flux, or LiveKit's turn detector | LiveKit's fallback model runs locally and uses about 310-340 MB of memory |
+| 2026-12-31 | Allow LiveKit's small voice-activity detector locally | Allow it, or find a cloud-only method | Interruption handling needs it, and it is not a speech-to-text or language model |
+| 2026-12-31 | Stay on free tiers and spread evaluation over days | Free and slower, or paid and faster | The project must not need payment |
+| 2026-12-31 | Refuse late changes and offer a human by default | Refuse, or allow | Safer default. Each business can change it in config |
+
+## 9. Problems log
+
+| Date | Symptom | Cause | Fix | Lesson |
+|---|---|---|---|---|
+| 2026-12-31 | `pnpm --version` fails and asks for Node 22.13 or newer | The development machine has Node 21.7.3 | Open. Upgrade Node before frontend work starts | Check tool versions before starting a phase |
+
+## 10. Testing and evaluation
+
+**Tests:** none written yet.
+
+**Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
+
+| Measure | Result | Runs |
+|---|---|---|
+| Task success | Not measured yet | 0 |
+| Wrong bookings | Not measured yet | 0 |
+| Unnecessary handoffs | Not measured yet | 0 |
+| Median delay | Not measured yet | 0 |
+| p95 delay | Not measured yet | 0 |
+| Fourth business, config only | Not measured yet | 0 |
+
+## 11. Security, privacy and limits
+
+**In place now:** `.gitignore` excludes `.env` files and private notes.
+
+**Planned:** an app database role that does not own the tables, row-level security, an admin login, call limits and automatic deletion of demo data.
+
+**Privacy:** use fake customer data only. Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
+
+**Known limits of the design**
+- A name and phone number are weak proof of identity.
+- Speech-to-text can mishear names and numbers.
+- Free LLM quotas limit how quickly the evaluation can run.
+- Free hosting sleeps when idle, so the first call may be slow.
+- Joined tables, group bookings across resources and hours past midnight are not supported.
+
+**At larger scale, these would change:** paid quotas, always-on hosting, stronger identity checks, separate logins for each business, and monitoring with alerts.
+
+## 12. Glossary
+
+| Term | Meaning |
+|---|---|
+| Agent | The program that holds the conversation and calls tools |
+| Buffer | Time kept free after a booking |
+| Exclusion constraint | A database rule that rejects rows that conflict, such as overlapping times |
+| Idempotent | Safe to repeat: doing it twice has the same result as once |
+| JSONB | A PostgreSQL column type for structured data with flexible fields |
+| LLM | Large language model, which understands and writes text |
+| p95 delay | 95% of delays are at or below this value |
+| Pending action | A prepared change waiting for the caller's yes |
+| Resource | Anything that can be booked, such as a person or a table |
+| Row-level security | A database rule that limits which rows a session can see |
+| Tool | A function the LLM can ask the program to run |
+| Turn | One person's part of the conversation before the other speaks |
+| Voice-activity detector | A small program that detects whether someone is speaking |
