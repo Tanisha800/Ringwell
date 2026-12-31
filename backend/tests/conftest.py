@@ -11,6 +11,8 @@ from alembic.config import Config
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session
 
+from factories import make_business
+from ringwell.db.models import Business
 from ringwell.settings import DatabaseSettings
 
 
@@ -76,3 +78,13 @@ def session(owner_engine: Engine, migrations: Config) -> Iterator[Session]:
     with Session(owner_engine) as session:
         yield session
         session.rollback()
+
+
+@pytest.fixture
+def first(session: Session) -> Business:
+    return make_business(session, "first")
+
+
+@pytest.fixture
+def second(session: Session) -> Business:
+    return make_business(session, "second")

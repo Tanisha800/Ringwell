@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, three demo business configs and core database tables in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling, three demo business configs and database tables for bookings in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -30,13 +30,14 @@
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
 | `backend/tests/test_core_tables.py` | Checks tables, constraints, permissions and migrations |
+| `backend/tests/test_bookings_table.py` | Checks that the database refuses double-bookings |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML validation and the core PostgreSQL tables exist so far.*
+*Mostly planned. Only the YAML validation and the core and bookings tables in PostgreSQL exist so far.*
 
 ```mermaid
 flowchart TD
@@ -125,7 +126,7 @@ There are two databases: `ringwell` for development and `ringwell_test` for test
 
 ### Tables that exist now
 
-`backend/ringwell/db/models.py` defines them, and `backend/migrations/versions/0001_create_core_tables.py` creates them. They are empty until config sync is built.
+`backend/ringwell/db/models.py` defines them, and the files in `backend/migrations/versions/` create them. They are empty until config sync is built.
 
 | Table | Holds | Belongs to | App role may |
 |---|---|---|---|
@@ -135,12 +136,15 @@ There are two databases: `ringwell` for development and `ringwell_test` for test
 | `resource_services` | Which resource offers which service | Resource and service | Read |
 | `working_hours` | Weekly hours in local time | Business, and optionally a resource | Read |
 | `customers` | Name and phone | Business | Read, add, update |
+| `bookings` | Start, end, buffer end, status, extra fields, idempotency key | Customer, service and resource | Read, add, update |
 
 Constraints:
 - Every table except `businesses` has a `business_id` that cannot be empty.
 - Foreign keys between these tables include `business_id`, so a row cannot point to another business's data.
 - A phone number is unique within one business, and must be in international format, such as `+15555550123`.
 - Services need a positive duration and a price that matches its type. Resources need a positive capacity.
+- One resource cannot have two overlapping bookings. Cancelled bookings are ignored.
+- An idempotency key is unique within one business.
 - Opening time must be before closing time, and weekday 0 is Monday.
 
 A resource with no rows in `working_hours` follows the business hours. Holidays, FAQs and policies stay in the `config` column.
@@ -149,14 +153,27 @@ A resource with no rows in `working_hours` follows the business hours. Holidays,
 
 | Table | Holds | Belongs to |
 |---|---|---|
-| `bookings` | Time, status, extra fields as JSONB, idempotency key | Customer, service and resource |
 | `calls` | Channel, start, end, outcome | Business |
 | `transcript_turns` | What was said, and the delays | Call |
 | `tool_calls` | Tool name, arguments, result, duration | Call and turn |
 | `callback_requests` | Reason and summary for a human | Call |
 | `pending_actions` | Changes waiting for a yes | Call |
 
-Planned constraints: one resource cannot have two overlapping bookings unless one is cancelled, and an idempotency key is unique within one business.
+### The rule that prevents double-booking
+
+```sql
+EXCLUDE USING gist (
+  resource_id WITH =,
+  tstzrange(starts_at, blocked_until, '[)') WITH &&
+) WHERE (status <> 'cancelled')
+```
+
+In words: refuse a row if another active booking has the same resource and an overlapping time.
+
+- **Buffer:** the blocked time runs to `blocked_until`, which includes cleaning or travel time.
+- **Back to back:** `[)` leaves out the end moment, so one booking can start exactly when another finishes.
+- **Cancelled bookings:** they stay as a record but do not block the time.
+- **No gap to slip through:** a booking with no length would overlap nothing, so a separate check requires the start to be before the end.
 
 ## 6. Config system
 
@@ -211,7 +228,7 @@ Counting starts at 0, so `services[0]` is the first service. Checks that compare
 
 ## 7. How the hard problems are handled
 
-*Mostly planned. For data isolation, the restricted app role and the foreign keys that include the business exist now.*
+*Mostly planned. The exclusion constraint, the unique idempotency key, the restricted app role and the foreign keys that include the business exist now. The booking service that uses them does not.*
 
 | Problem | Approach |
 |---|---|
@@ -248,6 +265,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Let the app read business settings but not change them | Read only, or full access | A bug or misled LLM cannot change prices or hours. Config sync will use the owner role |
 | 2026-12-31 | Use UUIDv7 IDs | UUIDv7, or counting numbers | IDs do not reveal how many bookings exist, and still sort by time |
 | 2026-12-31 | Keep holidays, FAQs and policies in the config column | JSONB, or a table for each | They are read as a whole and nothing links to them |
+| 2026-12-31 | Store when the resource is free again | Store `blocked_until`, or add the buffer when checking | Changing a service's buffer later does not alter existing bookings |
+| 2026-12-31 | Keep cancelled bookings | Keep, or delete | They are a record of what happened. The app role cannot delete bookings |
 
 ## 9. Problems log
 
@@ -264,16 +283,18 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - git ignores `.env` files but not `.env.example`
 - required database settings cannot be blank, and passwords are hidden when settings are printed
 - the app role has no special powers, and cannot create tables or change ones it can use
-- the owner role can enable the extension that the booking constraint needs
 - invalid configs are rejected, and the message names the field and the reason
 - the three demo configs are valid and book the right kind of resource
 - the models match the migrations, and migrations can be undone and reapplied
 - impossible services, hours and phone numbers are rejected by the database
 - a resource cannot be linked to another business's service
-- the app role can change customers but not business settings
+- the app role can change bookings and customers but not business settings
+- the database refuses overlapping bookings, including the buffer, but allows back-to-back ones
+- cancelling frees the time, and a cancelled booking cannot return to a time that is taken
+- a repeated idempotency key is refused
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files and database tables only. No receptionist behavior is tested yet.
+These cover project setup, config files and database tables only. Many requests arriving at once is not tested yet. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 

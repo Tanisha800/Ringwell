@@ -11,59 +11,8 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ringwell.db.models import (
-    Base,
-    Business,
-    Customer,
-    Resource,
-    ResourceService,
-    Service,
-    WorkingHours,
-)
-
-PHONE = "+15555550123"
-
-
-def add[Row: Base](session: Session, row: Row) -> Row:
-    session.add(row)
-    session.flush()
-    return row
-
-
-def make_business(session: Session, slug: str) -> Business:
-    return add(
-        session,
-        Business(slug=slug, name=slug, timezone="America/Chicago", config={}, config_hash="x"),
-    )
-
-
-def make_resource(session: Session, business: Business) -> Resource:
-    return add(
-        session,
-        Resource(business_id=business.id, key="one", name="One", type="any", capacity=1),
-    )
-
-
-def make_service(session: Session, business: Business, **changes: Any) -> Service:
-    values = {
-        "key": "basic",
-        "name": "Basic",
-        "duration_minutes": 30,
-        "buffer_minutes": 0,
-        "price_type": "free",
-        "price_amount": None,
-    }
-    return add(session, Service(business_id=business.id, **(values | changes)))
-
-
-@pytest.fixture
-def first(session: Session) -> Business:
-    return make_business(session, "first")
-
-
-@pytest.fixture
-def second(session: Session) -> Business:
-    return make_business(session, "second")
+from factories import PHONE, add, make_resource, make_service
+from ringwell.db.models import Base, Business, Customer, ResourceService, WorkingHours
 
 
 def test_models_match_the_migrations(owner_engine: Engine, migrations: Config):
@@ -180,7 +129,7 @@ def test_ids_are_created_by_the_database(first: Business):
     assert first.id.version == 7
 
 
-def test_app_role_can_change_customers_but_not_business_settings(session: Session):
+def test_app_role_can_change_bookings_but_not_business_settings(session: Session):
     actions = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
     allowed = {
         table: {
@@ -202,4 +151,5 @@ def test_app_role_can_change_customers_but_not_business_settings(session: Sessio
         "resource_services": {"SELECT"},
         "working_hours": {"SELECT"},
         "customers": {"SELECT", "INSERT", "UPDATE"},
+        "bookings": {"SELECT", "INSERT", "UPDATE"},
     }

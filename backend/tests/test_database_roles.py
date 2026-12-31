@@ -71,7 +71,3 @@ def test_app_role_cannot_change_tables_it_can_use(
         app.execute(statement)
     # Release the lock so the fixture can drop the table.
     app.rollback()
-
-
-def test_owner_can_enable_the_extension_bookings_will_need(owner: psycopg.Connection):
-    owner.execute("CREATE EXTENSION IF NOT EXISTS btree_gist")

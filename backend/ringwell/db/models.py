@@ -14,15 +14,17 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     MetaData,
     Numeric,
     SmallInteger,
     Text,
     UniqueConstraint,
     func,
+    literal_column,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -164,4 +166,50 @@ class Customer(HasId, BelongsToBusiness, Base):
     name: Mapped[str]
     # E.164 format, such as +15555550123.
     phone: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Booking(HasId, BelongsToBusiness, Base):
+    """One resource held for one customer. Cancelled bookings stay as a record."""
+
+    __tablename__ = "bookings"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["business_id", "customer_id"], ["customers.business_id", "customers.id"]
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "service_id"], ["services.business_id", "services.id"]
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "resource_id"], ["resources.business_id", "resources.id"]
+        ),
+        UniqueConstraint("business_id", "idempotency_key"),
+        CheckConstraint("status IN ('confirmed', 'cancelled')", name="status_valid"),
+        # These also keep the range below from being empty. An empty range overlaps nothing,
+        # so it would slip past the exclusion constraint.
+        CheckConstraint("starts_at < ends_at", name="starts_before_ends"),
+        CheckConstraint("ends_at <= blocked_until", name="blocked_through_the_end"),
+        # Two active bookings can never hold the same resource at the same time. The end is
+        # not part of the range, so one booking may start exactly when another finishes.
+        ExcludeConstraint(
+            (literal_column("resource_id"), "="),
+            (literal_column("tstzrange(starts_at, blocked_until, '[)')"), "&&"),
+            where=text("status <> 'cancelled'"),
+            name="ex_bookings_no_overlap",
+        ),
+        Index(None, "business_id", "customer_id"),
+    )
+
+    customer_id: Mapped[uuid.UUID]
+    service_id: Mapped[uuid.UUID]
+    resource_id: Mapped[uuid.UUID]
+    starts_at: Mapped[datetime]
+    ends_at: Mapped[datetime]
+    # The end plus the service's buffer. The resource is free again from this moment.
+    blocked_until: Mapped[datetime]
+    status: Mapped[str] = mapped_column(server_default="confirmed")
+    # Answers to the business's own booking_fields.
+    extra_fields: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    # The same request always sends the same key, so a retry cannot book twice.
+    idempotency_key: Mapped[uuid.UUID]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
