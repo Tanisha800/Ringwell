@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure and tooling in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2026-12-31: design approved, project structure, tooling and local database in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -17,14 +17,19 @@
 
 | Path | Contents |
 |---|---|
-| `backend/ringwell/` | Python package. It only holds the version number so far |
+| `backend/ringwell/` | Python package. It holds the version number and settings so far |
+| `backend/ringwell/settings.py` | Reads the database settings |
+| `docker-compose.yml` | Runs PostgreSQL locally |
+| `database/init/01_roles_and_databases.sql` | Creates the two database roles and two databases |
+| `backend/tests/test_database_roles.py` | Checks what the app role can and cannot do |
+| `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
-| `.env.example` | Names of the settings needed later, with no values |
+| `.env.example` | Names of the settings, with no values |
 
 ## 2. Architecture
 
-*Planned. Nothing in this diagram is built yet.*
+*Mostly planned. Only an empty local PostgreSQL database exists so far.*
 
 ```mermaid
 flowchart TD
@@ -78,6 +83,10 @@ flowchart TD
 | Python 3.13 | Supported by all the planned voice packages | Python 3.14 | Misses the newest language features |
 | uv | Installs Python and exact package versions with one command | pip, Poetry | Contributors must install uv |
 | pytest | Short, readable tests | unittest | One extra package |
+| PostgreSQL 18 | Exclusion constraints and row-level security enforce key rules | SQLite, MySQL | Needs a running server |
+| Docker Compose | Starts the same PostgreSQL version with one command | Installing PostgreSQL directly | Docker uses extra memory |
+| psycopg 3 | Current PostgreSQL driver, with normal and async modes | asyncpg | Uses prebuilt binary files for easy setup |
+| pydantic-settings | Checks settings at startup and hides passwords when printed | Reading environment variables by hand | One extra package |
 | Ruff | Checks and formats code with one fast tool | Flake8 with Black | Does not check types |
 
 **Chosen but not installed yet**
@@ -88,12 +97,25 @@ flowchart TD
 | Deepgram | One provider for both speech directions, and free starting credit | Separate providers | One outage affects listening and speaking |
 | Gemini Flash-Lite by default, Groq optional | Highest reported free daily quota of the options checked | Larger Flash models | A smaller model may follow instructions less reliably |
 | FastAPI | Works well with Pydantic and async Python | Django, Flask | Fewer built-in features, such as an admin site |
-| PostgreSQL | Exclusion constraints and row-level security enforce key rules | SQLite, MySQL | Needs a running server |
 | SQLAlchemy and Alembic | Mature database access and migrations | Raw SQL | Some PostgreSQL features still need hand-written SQL |
 | Next.js, TypeScript, Tailwind | One app for the call page and dashboard | Plain React with Vite | More framework than a small site needs |
 | YAML and Pydantic | Readable files with strict checks | JSON, an admin form | Editing YAML suits technical users |
 
 ## 5. Database
+
+### Roles and databases
+
+These exist now. `database/init/01_roles_and_databases.sql` creates them when PostgreSQL first starts.
+
+| Role | Used for | Limits |
+|---|---|---|
+| `postgres` | First-time setup only | None. It is the built-in superuser |
+| `ringwell_owner` | Migrations and test setup | Owns the databases, but is not a superuser |
+| `ringwell_app` | The running app | Owns nothing, and cannot create or change tables |
+
+There are two databases: `ringwell` for development and `ringwell_test` for tests, so tests never touch development data.
+
+### Tables
 
 *Planned.*
 
@@ -136,7 +158,7 @@ Unknown fields and broken references will be rejected with the file, field and r
 
 ## 7. How the hard problems are handled
 
-*Planned. None of these are built or tested yet.*
+*Planned, except for the restricted app role that data isolation depends on.*
 
 | Problem | Approach |
 |---|---|
@@ -162,6 +184,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Stay on free tiers and spread evaluation over days | Free and slower, or paid and faster | The project must not need payment |
 | 2026-12-31 | Refuse late changes and offer a human by default | Refuse, or allow | Safer default. Each business can change it in config |
 | 2026-12-31 | Create folders only when they have content | Add as needed, or create empty folders now | The repo should show only what exists |
+| 2026-12-31 | Run the app as a role that owns nothing | Separate app role, or one role for everything | Table owners normally bypass row-level security and can switch it off |
+| 2026-12-31 | Use a separate test database | Separate database, or share the development one | Tests should never change development data |
+| 2026-12-31 | Fail, not skip, when PostgreSQL is down | Fail, or skip the tests | A skipped safety test can look like a pass |
 
 ## 9. Problems log
 
@@ -171,12 +196,15 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 
 ## 10. Testing and evaluation
 
-**Tests:** run `uv run pytest` from `backend/`. The tests in `test_project_setup.py` check that:
+**Tests:** start PostgreSQL, then run `uv run pytest` from `backend/`. The tests check that:
 - the package is installed
 - `.env.example` contains names but no values
 - git ignores `.env` files but not `.env.example`
+- required database settings cannot be blank, and passwords are hidden when settings are printed
+- the app role has no special powers, and cannot create tables or change ones it can use
+- the owner role can enable the extension that the booking constraint needs
 
-These cover project setup only. No receptionist behavior is tested yet.
+These cover project and database setup only. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
@@ -191,9 +219,12 @@ These cover project setup only. No receptionist behavior is tested yet.
 
 ## 11. Security, privacy and limits
 
-**In place now:** `.gitignore` excludes `.env` files and private notes. A test fails if `.env.example` contains a value. It does not scan other files for secrets.
+**In place now:**
+- `.gitignore` excludes `.env` files and private notes. A test fails if `.env.example` contains a value. It does not scan other files for secrets.
+- The database has a restricted role, ready for the app, that owns nothing.
+- Local PostgreSQL accepts connections only from the same computer.
 
-**Planned:** an app database role that does not own the tables, row-level security, an admin login, call limits and automatic deletion of demo data.
+**Planned:** row-level security, an admin login, call limits and automatic deletion of demo data.
 
 **Privacy:** use fake customer data only. Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
 
@@ -218,6 +249,7 @@ These cover project setup only. No receptionist behavior is tested yet.
 | LLM | Large language model, which understands and writes text |
 | p95 delay | 95% of delays are at or below this value |
 | Pending action | A prepared change waiting for the caller's yes |
+| Role | A database login with its own permissions |
 | Resource | Anything that can be booked, such as a person or a table |
 | Row-level security | A database rule that limits which rows a session can see |
 | Tool | A function the LLM can ask the program to run |

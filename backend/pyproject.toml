@@ -3,7 +3,10 @@ name = "ringwell"
 version = "0.1.0"
 description = "Configurable voice AI receptionist for appointment-based businesses"
 requires-python = "==3.13.*"
-dependencies = []
+dependencies = [
+    "psycopg[binary]>=3.3.11",
+    "pydantic-settings>=2.16.4",
+]
 
 [dependency-groups]
 dev = [

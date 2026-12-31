@@ -2,24 +2,42 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** The project structure and tooling are in place. The receptionist is not built yet.
+**Status: early development.** The project structure, tooling and local database are in place. The receptionist is not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/) and git. uv installs Python 3.13 if you do not have it.
+You need [uv](https://docs.astral.sh/uv/), git and Docker. uv installs Python 3.13 if you do not have it.
 
-```bash
-cd backend
-uv sync
-```
+1. Copy `.env.example` to `.env`:
 
-No API keys are needed yet.
+   ```bash
+   cp .env.example .env
+   ```
+
+2. In `.env`, fill in the three `DB_` passwords with different values. Use letters and numbers. No API keys are needed yet.
+
+3. Start PostgreSQL from the repo root:
+
+   ```bash
+   docker compose up -d --wait
+   ```
+
+4. Install the Python packages:
+
+   ```bash
+   cd backend
+   uv sync
+   ```
+
+PostgreSQL uses port 5433, so it does not clash with one already on 5432. Set `DB_PORT` in `.env` to use another port.
+
+**Changing a database password:** the passwords are saved when the database is first created. To change them, edit `.env`, then run `docker compose down --volumes` and start PostgreSQL again. This deletes all local Ringwell data.
 
 ## Checks
 
-Run these from `backend/`:
+Start PostgreSQL first, then run these from `backend/`:
 
 ```bash
 uv run pytest
@@ -33,5 +51,7 @@ uv run ruff format --check .
 |---|---|
 | `backend/ringwell/` | Python package |
 | `backend/tests/` | Tests |
+| `database/init/` | SQL that creates the database roles and databases |
+| `docker-compose.yml` | Local PostgreSQL |
 | `docs/` | Project guide |
 | `.env.example` | Names of the settings the project will need |
