@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** The project structure, tooling, three demo businesses, the availability search, customer identity checks, and booking, rescheduling and cancelling are in place. There is no way to talk to it yet. The receptionist is not built yet.
+**Status: early development.** The project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, and the choice of language model are in place. There is no way to talk to it yet. The receptionist is not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
@@ -16,7 +16,7 @@ You need [uv](https://docs.astral.sh/uv/), git and Docker. uv installs Python 3.
    cp .env.example .env
    ```
 
-2. In `.env`, fill in the three `DB_` passwords with different values. Use letters and numbers. No API keys are needed yet.
+2. In `.env`, fill in the three `DB_` passwords with different values. Use letters and numbers. Setup and tests need no API keys.
 
 3. Start PostgreSQL from the repo root:
 

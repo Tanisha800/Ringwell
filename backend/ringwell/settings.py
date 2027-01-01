@@ -1,9 +1,9 @@
 """Settings read from environment variables or the .env file in the repo root."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -52,3 +52,23 @@ class DatabaseSettings(BaseSettings):
             "user": user,
             "password": password.get_secret_value(),
         }
+
+
+class LLMSettings(BaseSettings):
+    """Which language model to use. Only the chosen provider needs a key."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_prefix="LLM_",
+        env_ignore_empty=True,
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    provider: Literal["gemini", "groq"] = "gemini"
+    # Leave unset to use the provider's default model in llm.py.
+    model: str | None = None
+
+    # These keep the names used in the providers' own documentation.
+    google_api_key: SecretStr | None = Field(default=None, validation_alias="GOOGLE_API_KEY")
+    groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")

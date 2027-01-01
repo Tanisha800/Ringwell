@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2026-12-31: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, and booking, rescheduling and cancelling in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-01: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, and the choice of language model in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -19,7 +19,8 @@
 |---|---|
 | `businesses/` | Config files for three fictional businesses |
 | `backend/ringwell/` | Python package. It holds the version number and settings so far |
-| `backend/ringwell/settings.py` | Reads the database settings |
+| `backend/ringwell/settings.py` | Reads the database and language model settings |
+| `backend/ringwell/llm.py` | Creates the chosen language model |
 | `backend/ringwell/config/` | Business config format, file loader and command-line check |
 | `backend/ringwell/db/models.py` | Database tables |
 | `backend/ringwell/db/session.py` | Database access tied to one business |
@@ -38,6 +39,8 @@
 | `docker-compose.yml` | Runs PostgreSQL locally |
 | `database/init/01_roles_and_databases.sql` | Creates the two database roles and two databases |
 | `backend/tests/test_database_roles.py` | Checks what the app role can and cannot do |
+| `backend/tests/fake_llm.py` | A scripted language model for tests |
+| `backend/tests/test_llm.py` | Checks the choice of model, and the scripted one |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
@@ -57,7 +60,7 @@
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, and the booking part of the service layer exist so far.*
+*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, the booking part of the service layer, and the code that creates the LLM exist so far.*
 
 ```mermaid
 flowchart TD
@@ -119,17 +122,30 @@ flowchart TD
 | tzdata | Gives every computer the same timezone list | The operating system's own list | Needs occasional updates |
 | SQLAlchemy and Alembic | Mature database access and migrations | Raw SQL | Some PostgreSQL features still need hand-written SQL |
 | phonenumbers | Reads phone numbers in many formats and countries | Our own pattern | One extra package |
+| LiveKit Agents | Runs the conversation and its tools, and will handle live audio, turns and interruptions. Only its LLM part is used so far | Pipecat, custom WebRTC | Ties the agent to one framework, and adds many packages |
+| Gemini 3.5 Flash-Lite by default, Groq optional | Highest reported free daily quota of the options checked | Larger Flash models | A smaller model may follow instructions less reliably |
 | Ruff | Checks and formats code with one fast tool | Flake8 with Black | Does not check types |
 
 **Chosen but not installed yet**
 
 | Choice | Why | Alternatives | Trade-off |
 |---|---|---|---|
-| LiveKit Agents | Handles live audio, turns and interruptions | Pipecat, custom WebRTC | Ties the voice layer to one framework |
 | Deepgram | One provider for both speech directions, and free starting credit | Separate providers | One outage affects listening and speaking |
-| Gemini Flash-Lite by default, Groq optional | Highest reported free daily quota of the options checked | Larger Flash models | A smaller model may follow instructions less reliably |
 | FastAPI | Works well with Pydantic and async Python | Django, Flask | Fewer built-in features, such as an admin site |
 | Next.js, TypeScript, Tailwind | One app for the call page and dashboard | Plain React with Vite | More framework than a small site needs |
+
+### Choosing the language model
+
+`create_llm` in `backend/ringwell/llm.py` reads two settings from `.env`. Both can be blank.
+
+| `LLM_PROVIDER` | Key needed | Model when `LLM_MODEL` is blank |
+|---|---|---|
+| `gemini` (default) | `GOOGLE_API_KEY` | `gemini-3.5-flash-lite` |
+| `groq` | `GROQ_API_KEY` | `openai/gpt-oss-120b` |
+
+Both models come back as the same LiveKit type, so no other code depends on the provider. A missing key stops the program with a message that names the key. Gemini always uses the normal Gemini API, never Google's paid Vertex AI service.
+
+Tests use `FakeLLM` in `backend/tests/fake_llm.py`. It gives replies and tool calls from a script, and records what it was sent. It is not a provider setting, so the running app cannot select it.
 
 ## 5. Database
 
@@ -369,6 +385,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Move a booking by updating its row | Update, or cancel and book again | The caller can never lose the old time without getting the new one |
 | 2026-12-31 | Apply the cancellation window to moves as well | Both, or cancellations only | Moving late leaves the same empty slot as cancelling late |
 | 2026-12-31 | Keep the same resource when moving, if it is free | Keep it, or take the first free one | People usually want the same staff member |
+| 2027-01-01 | Use LiveKit's model interface for text chat as well as voice | LiveKit's interface, or our own wrapper | Text and voice can share one agent and one set of tools |
+| 2027-01-01 | Name the default models in our code | Name them, or use the plugin's default | A package update cannot quietly change the model and the evaluation results |
+| 2027-01-01 | Keep the fake model in the tests folder | Tests only, or a provider setting | A wrong setting can never put a scripted model in front of callers |
 
 ## 9. Problems log
 
@@ -388,6 +407,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - `.env.example` contains names but no values
 - git ignores `.env` files but not `.env.example`
 - required database settings cannot be blank, and passwords are hidden when settings or their errors are printed
+- the provider and model follow the settings, and a missing key is reported by name
+- Gemini cannot be switched to paid Vertex AI by an environment variable
+- the scripted model can run a LiveKit conversation that calls a tool
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
 - sync saves every business, updates the same rows, and changes nothing when run again
@@ -422,7 +444,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files, database tables, the availability search, identity checks and booking steps only. No receptionist behavior is tested yet.
+These cover project setup, config files, database tables, the availability search, identity checks, booking steps and the choice of model only. They never call a real model. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 

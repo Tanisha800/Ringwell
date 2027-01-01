@@ -1,0 +1,90 @@
+"""A language model that replies from a script, so tests use no network and no quota."""
+
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import uuid4
+
+from livekit.agents import llm
+from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """Makes the fake model call a tool."""
+
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Request:
+    """What the code under test sent to the model."""
+
+    chat_ctx: llm.ChatContext
+    tools: list[llm.Tool]
+
+
+Reply = str | ToolCall | Exception
+
+
+class FakeLLM(llm.LLM):
+    """Gives each reply once, in order. An exception as a reply is raised."""
+
+    def __init__(self, replies: Iterable[Reply]) -> None:
+        super().__init__()
+        self.unused_replies = list(replies)
+        self.requests: list[Request] = []
+
+    @property
+    def model(self) -> str:
+        return "fake"
+
+    @property
+    def provider(self) -> str:
+        return "fake"
+
+    def chat(
+        self,
+        *,
+        chat_ctx: llm.ChatContext,
+        tools: list[llm.Tool] | None = None,
+        conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS,
+        **_options: Any,
+    ) -> llm.LLMStream:
+        # Copied, because the caller keeps adding to the same conversation.
+        self.requests.append(Request(chat_ctx.copy(), list(tools or [])))
+        if not self.unused_replies:
+            raise AssertionError("The fake LLM was called more often than the test expected")
+        return _FakeStream(
+            self,
+            self.unused_replies.pop(0),
+            chat_ctx=chat_ctx,
+            tools=tools or [],
+            conn_options=conn_options,
+        )
+
+
+class _FakeStream(llm.LLMStream):
+    def __init__(self, fake: FakeLLM, reply: Reply, **options: Any) -> None:
+        self._reply = reply
+        super().__init__(fake, **options)
+
+    async def _run(self) -> None:
+        match self._reply:
+            case Exception():
+                raise self._reply
+            case ToolCall(name, arguments):
+                call = llm.FunctionToolCall(
+                    name=name, arguments=json.dumps(arguments), call_id=uuid4().hex
+                )
+                self._send(llm.ChoiceDelta(role="assistant", tool_calls=[call]))
+            case str():
+                # Sent in pieces, as a real model does.
+                for piece in re.findall(r"\s*\S+", self._reply):
+                    self._send(llm.ChoiceDelta(role="assistant", content=piece))
+
+    def _send(self, delta: llm.ChoiceDelta) -> None:
+        self._event_ch.send_nowait(llm.ChatChunk(id="fake", delta=delta))
