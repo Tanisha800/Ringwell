@@ -2,7 +2,7 @@
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Self
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,8 @@ class BusinessContext:
     session: AsyncSession
     business_id: uuid.UUID
     config: BusinessConfig
-    # Passed in, not read from the clock, so tests can choose the date.
+    # Passed in, not read from the clock, so tests can choose the date. Always in UTC,
+    # because adding hours to a local time is wrong on days when the clocks change.
     now: datetime
 
     @classmethod
@@ -31,7 +32,7 @@ class BusinessContext:
         )
         if config is None:
             raise BusinessNotFound("This business is not available")
-        return cls(session, business_id, BusinessConfig.model_validate(config), now)
+        return cls(session, business_id, BusinessConfig.model_validate(config), now.astimezone(UTC))
 
     @property
     def timezone(self) -> ZoneInfo:

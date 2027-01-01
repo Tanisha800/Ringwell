@@ -49,6 +49,7 @@
 | `backend/tests/test_customers.py` | Checks customer matching and identity rules |
 | `backend/tests/test_bookings.py` | Checks confirmation, retries and last-moment conflicts |
 | `backend/tests/test_booking_changes.py` | Checks moves, cancellations, ownership and late changes |
+| `backend/tests/test_daylight_saving.py` | Checks days when the clocks change |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
@@ -373,6 +374,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | `pnpm --version` fails and asks for Node 22.13 or newer | The development machine has Node 21.7.3 | Open. Upgrade Node before frontend work starts | Check tool versions before starting a phase |
 | 2026-12-31 | Many table tests failed because the tables were missing | The test that undoes migrations saved its changes, because Alembic had started its own transaction | Start a transaction first and roll it back after the test | Tests that change shared state must prove they put it back. Two tests had also passed on an empty database, so they now check that the tables exist |
 | 2026-12-31 | The test run hung and never finished | Cleanup used `TRUNCATE`, which waited for a lock held by another open test connection | Use `DELETE`, which does not need that lock | A lock wait looks like a hang. Test connections now give up after five seconds |
+| 2026-12-31 | Asking for 02:00 on the day the clocks go forward prepared a booking for 03:00 | That hour does not exist, and Python quietly uses the next one | Check that the local time survives a trip to UTC and back. If not, refuse it and offer other times | Never let a library choose a different time for the caller |
+| 2026-12-31 | The minimum notice could be an hour too short on that day | Hours were added to a local time, which ignores the clock change | Convert the current time to UTC when a request starts | Do time arithmetic in UTC, and use local time only for display and input |
 
 ## 10. Testing and evaluation
 
@@ -395,6 +398,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - callers can find, move and cancel only their own bookings
 - a failed move keeps the original time
 - late changes follow each business's rule
+- slots are correct on days when the clocks change
 - a caller must match both name and phone number, and has three attempts
 - a failed lookup gives the same message whether the name or the number was wrong
 - ten first calls at once from one person save one customer

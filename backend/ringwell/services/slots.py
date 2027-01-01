@@ -28,20 +28,24 @@ async def find_slot(
 
     A time without a timezone is taken as local time where the business is.
     """
-    if starts_at.tzinfo is None:
-        starts_at = starts_at.replace(tzinfo=context.timezone)
     # Compare in UTC. Python ignores the offset when both times share a timezone.
-    starts_at = starts_at.astimezone(UTC)
+    if starts_at.tzinfo is None:
+        wanted = starts_at.replace(tzinfo=context.timezone).astimezone(UTC)
+        # When the clocks go forward, an hour does not exist, and Python would quietly use
+        # the hour after it. That is not the time the caller asked for.
+        exists = wanted.astimezone(context.timezone).replace(tzinfo=None) == starts_at
+    else:
+        wanted, exists = starts_at.astimezone(UTC), True
 
     [day] = await check_availability(
         context,
         service_key=service_key,
-        first_day=starts_at.astimezone(context.timezone).date(),
+        first_day=wanted.astimezone(context.timezone).date(),
         resource_key=resource_key,
         group_size=group_size,
         ignore_booking=ignore_booking,
     )
-    matches = [slot for slot in day.slots if slot.starts_at == starts_at]
+    matches = [slot for slot in day.slots if exists and slot.starts_at == wanted]
     if not matches:
         raise SlotNotAvailable(day)
     return next((slot for slot in matches if slot.resource_id == prefer_resource), matches[0])
