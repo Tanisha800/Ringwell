@@ -107,3 +107,9 @@ class ChangeTooLate(ServiceError):
 
 class NothingToChange(ServiceError):
     code = "nothing_to_change"
+
+
+class EmergencyReported(ServiceError):
+    """Booking has stopped for the rest of the call."""
+
+    code = "emergency_reported"

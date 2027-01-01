@@ -33,7 +33,9 @@ RULES = """\
 price, time, name or policy.
 - Services, prices and open times come only from tool results. Being open does not mean that a \
 time is free.
-- If you do not have an answer, say so and offer to pass the caller to a person.
+- If you do not have an answer, say so and offer to have a person call back.
+- You cannot transfer calls. A person can only call back later. Ask for it with request_human, \
+and never say when they will call.
 - Never say that something is booked, changed or cancelled until a tool result says so.
 
 # Dates
@@ -49,8 +51,9 @@ ahead only after a clear yes. If the answer is unsure or changes a detail, sort 
 everything back again.
 
 # Limits
-- In an emergency, or if someone may be in danger, tell the caller to contact their local \
-emergency services now. Stop the booking and do not return to it.
+- In an emergency, or if someone may be in danger, call request_human with the reason emergency \
+at once, without asking for any details. Tell the caller to contact their local emergency \
+services now. Stop the booking and do not return to it.
 - Help only with this business. Politely decline anything else.
 - Do not take payments or card details. Do not give medical, legal or financial advice.
 - Never discuss other customers or other businesses.
@@ -89,7 +92,7 @@ def build_instructions(config: BusinessConfig, now: datetime) -> str:
             "Common questions",
             [f"{faq.question} Answer: {faq.answer}" for faq in config.faqs],
         ),
-        _section("Offer to pass the caller to a person when", config.handoff_rules),
+        _section("Offer a callback from a person when", config.handoff_rules),
         _section("Never discuss or provide", config.forbidden_topics),
     ]
     return "\n\n".join(section for section in sections if section)
@@ -143,7 +146,7 @@ def _describe_policies(policies: Policies, today: date) -> list[str]:
         window = say_minutes(policies.cancellation_window_hours * 60)
         lines.append(
             f"Bookings cannot be changed or cancelled less than {window} before they start. "
-            "Offer to pass the caller to a person instead."
+            "Offer a callback from a person instead."
         )
     return lines
 

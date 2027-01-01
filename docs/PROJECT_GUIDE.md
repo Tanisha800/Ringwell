@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2027-01-01: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, the choice of language model, the agent's instructions, and its tools for looking things up and changing bookings in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-02: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, the choice of language model, the agent's instructions, and all seven of its tools in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -24,6 +24,8 @@
 | `backend/ringwell/agent/prompt.py` | Writes the greeting and the agent's instructions from a config |
 | `backend/ringwell/agent/tools.py` | The tools that look things up, and the parts shared by every tool |
 | `backend/ringwell/agent/write_tools.py` | The tools that book, move and cancel |
+| `backend/ringwell/agent/human_tool.py` | The tool that asks for a person, and the emergency stop |
+| `backend/ringwell/services/handoff.py` | Saves callback requests |
 | `backend/ringwell/agent/wording.py` | Writes dates, times and prices in words |
 | `backend/ringwell/config/` | Business config format, file loader and command-line check |
 | `backend/ringwell/db/models.py` | Database tables |
@@ -48,6 +50,7 @@
 | `backend/tests/test_prompt.py` | Checks the greeting and instructions for every business |
 | `backend/tests/test_read_tools.py` | Checks the tools that look things up |
 | `backend/tests/test_write_tools.py` | Checks that nothing changes without a read-back and a reply |
+| `backend/tests/test_human_tool.py` | Checks callback requests and the emergency stop |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
@@ -67,7 +70,7 @@
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, the booking part of the service layer, and the code for the LLM, its instructions and six of its seven tools exist so far. `request_human` is planned.*
+*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, the booking part of the service layer, and the code for the LLM, its instructions and its tools exist so far.*
 
 ```mermaid
 flowchart TD
@@ -182,6 +185,7 @@ There are two databases: `ringwell` for development and `ringwell_test` for test
 | `customers` | Name and phone | Business | Read, add, update |
 | `bookings` | Start, end, buffer end, status, extra fields, idempotency key | Customer, service and resource | Read, add, update |
 | `pending_actions` | A prepared change, when it was prepared, when it expires, the booking it makes or changes | Call, and the booking once made | Read, add, update |
+| `callback_requests` | Why a person is needed, a summary, name and phone, open or done | Call | Read, add, update |
 
 Constraints:
 - Every table except `businesses` has a `business_id` that cannot be empty.
@@ -190,11 +194,12 @@ Constraints:
 - Services need a positive duration and a price that matches its type. Resources need a positive capacity.
 - One resource cannot have two overlapping bookings. Cancelled bookings are ignored.
 - An idempotency key is unique within one business.
+- A call has at most one callback request. It needs a name and phone number, except in an emergency.
 - Opening time must be before closing time, and weekday 0 is Monday.
 
 A resource with no rows in `working_hours` follows the business hours. Holidays, FAQs and policies stay in the `config` column.
 
-`pending_actions.call_id` will become a foreign key when the `calls` table is built.
+`pending_actions.call_id` and `callback_requests.call_id` will become foreign keys when the `calls` table is built.
 
 ### Planned tables
 
@@ -203,7 +208,6 @@ A resource with no rows in `working_hours` follows the business hours. Holidays,
 | `calls` | Channel, start, end, outcome | Business |
 | `transcript_turns` | What was said, and the delays | Call |
 | `tool_calls` | Tool name, arguments, result, duration | Call and turn |
-| `callback_requests` | Reason and summary for a human | Call |
 
 ### The rule that prevents double-booking
 
@@ -333,7 +337,7 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 - **Ownership:** every query starts from the verified customer. Someone else's booking gives the same answer as one that does not exist.
 - **Moving:** the same row is updated in one step. If the new time is lost, the booking keeps its original time. It also keeps its resource when that is free. If not, the read-back shows the change.
 - **Cancelling:** the row is marked as cancelled and the time is free again.
-- **Late changes:** each business sets a cancellation window. Inside it, `late_change: handoff` refuses and a human will be offered, while `allow` permits the change. The rule is checked again when the caller agrees. A booking that has started can never be changed.
+- **Late changes:** each business sets a cancellation window. Inside it, `late_change: handoff` refuses and a callback is offered, while `allow` permits the change. The rule is checked again when the caller agrees. A booking that has started can never be changed.
 
 **When two calls want the same slot.** Bookings for one resource take turns using a PostgreSQL advisory lock, so the second caller sees the first booking and is offered other times. If something skips the lock, the exclusion constraint still refuses the row.
 
@@ -341,7 +345,7 @@ Why both? A one-off check on 2026-12-31 ran 17 rounds of 8 simultaneous inserts 
 
 **How identity checks work.** `backend/ringwell/services/customers.py` has two ways in:
 - `verify_customer` finds an existing customer, for example to change a booking. The name and phone number must both match.
-- `get_or_create_customer` is for a new booking. An unknown number is saved as a new customer. A number saved under a different name is refused, and a human will be offered.
+- `get_or_create_customer` is for a new booking. An unknown number is saved as a new customer. A number saved under a different name is refused. After three failures, a callback is offered.
 
 Names match if only capitals, accents, spaces or punctuation differ. Different spellings, such as "Jon" and "John", do not match. After three failures on one call, no more attempts are allowed, even with the right details. A `CallerIdentity` object on the server remembers the result for that call.
 
@@ -369,6 +373,17 @@ Three checks are in code, not left to the LLM:
 - A `confirmation_id` works only on the same call, for the same kind of change, and for 10 minutes.
 
 When a time is taken, the error includes that day's other times, which saves a request. Extra details, such as party size, are described to the LLM from the config.
+
+**How a caller reaches a person.** Calls cannot be transferred, so the agent offers a callback. `request_human` in `backend/ringwell/agent/human_tool.py` saves the reason, a short summary, a name and a phone number. Staff will see these in the dashboard. *(Dashboard planned.)*
+- The reason comes from a fixed list, so the evaluation can count unnecessary handoffs.
+- The name and phone number only say whom to call. They do not verify the caller.
+- Asking again on the same call updates the same request.
+
+**What happens in an emergency.** The LLM calls `request_human` with the reason `emergency`. From then on, code refuses every other tool on that call, even a booking that was already read back. Each refusal reminds the LLM to send the caller to local emergency services.
+- No name or phone number is needed.
+- The stop happens before anything is saved, so it works even if the database is down.
+- It lasts for the whole call, even after a false alarm. The caller can call again.
+- The LLM still has to recognise the emergency. How reliably it does is not measured yet.
 
 **How the availability search works.** `check_availability` exists now. For each day it:
 1. checks that the day is not in the past, too far ahead, a holiday or a closed day
@@ -433,6 +448,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-01 | Confirm with an ID from the first call | An ID, or repeating all the details with "the caller agreed" | The ID ties the yes to exactly what was read back |
 | 2027-01-01 | Refuse a confirmation that carries different details | Refuse, or ignore the differences | Ignoring them could book the old time after the caller changed it |
 | 2027-01-01 | Run one tool at a time in each call | One at a time, or together | Guesses sent together could get past the limit of three identity attempts. Lookups are quick, so little time is lost |
+| 2027-01-02 | Stop every tool after an emergency | Every tool, or only the ones that book | Nothing should draw the caller back into booking. Any new tool is stopped too unless it says otherwise |
+| 2027-01-02 | Keep the stop for the whole call | Whole call, or let the caller continue | Code cannot tell a false alarm from a caller who is confused or in danger |
+| 2027-01-02 | Offer a callback, not a transfer | Callback, or say "connecting you" | The system cannot transfer calls, so the agent must not promise it |
 | 2027-01-01 | Write out the next 14 dates with their weekdays | List them, or let the LLM work them out | LLMs can match weekdays to dates wrongly. It makes the instructions slightly longer |
 
 ## 9. Problems log
@@ -446,6 +464,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | The minimum notice could be an hour too short on that day | Hours were added to a local time, which ignores the clock change | Convert the current time to UTC when a request starts | Do time arithmetic in UTC, and use local time only for display and input |
 | 2027-01-01 | A missing `DB_APP_PASSWORD` produced an error that showed the other database passwords | Pydantic includes the values it received in its error messages | Hide input values in settings errors | Marking a value as secret does not protect it before validation finishes. Test error messages too |
 | 2027-01-01 | The test for guesses sent together passed even with the protection removed | The requests happened not to overlap, so nothing was being tested | Slow the lookup down in the test so that they must overlap | Remove the protection once and check that its test fails |
+| 2027-01-02 | The agent offered to "connect you with a member of staff" | The instructions said to "pass the caller to a person", but calls cannot be transferred | Say that a person can call back, and add a rule that calls cannot be transferred | Check the wording of instructions against what the system can really do |
 
 ## 10. Testing and evaluation
 
@@ -466,6 +485,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the tools change nothing until the caller replies, and a repeated confirmation books once
 - a confirmation with different details is refused
 - a caller cannot change someone else's booking through the tools
+- a callback needs someone to call, except in an emergency
+- an emergency stops every other tool on that call, and no other call
+- the caller is told to get help even if the request cannot be saved
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
 - sync saves every business, updates the same rows, and changes nothing when run again

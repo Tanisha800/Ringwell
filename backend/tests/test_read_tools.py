@@ -217,7 +217,7 @@ async def test_guesses_sent_together_still_count_towards_the_limit(
 
     assert all(isinstance(result, ToolError) for result in results)
     assert sum("could not be matched" in result.message for result in results) == 3
-    assert "Offer to pass the caller to a person" in results[-1].message
+    assert "Offer a callback from a person" in results[-1].message
 
 
 async def test_one_business_cannot_find_anothers_booking(

@@ -227,7 +227,7 @@ async def test_late_changes_offer_a_person(caller: Caller):
     booked = await caller.agree("create_booking", **TEN)
     caller.desk.now = caller.desk.now.replace(day=28, hour=12)
 
-    with pytest.raises(ToolError, match="Offer to pass the caller to a person"):
+    with pytest.raises(ToolError, match="Offer a callback from a person"):
         await caller.use("cancel_booking", booking_id=booked["booking_id"])
 
 

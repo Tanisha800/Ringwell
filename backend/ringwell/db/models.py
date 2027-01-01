@@ -244,3 +244,33 @@ class PendingAction(HasId, BelongsToBusiness, Base):
     used_at: Mapped[datetime | None]
     booking_id: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class CallbackRequest(HasId, BelongsToBusiness, Base):
+    """A caller who needs a person. Staff follow up, because calls cannot be transferred."""
+
+    __tablename__ = "callback_requests"
+    __table_args__ = (
+        # Asking again on the same call updates the request instead of adding another.
+        UniqueConstraint("business_id", "call_id"),
+        CheckConstraint(
+            "reason IN ('caller_asked', 'business_rule', 'not_verified', 'change_too_late', "
+            "'no_answer', 'emergency')",
+            name="reason_valid",
+        ),
+        CheckConstraint("status IN ('open', 'done')", name="status_valid"),
+        # Nobody should have to give their details before being told to get emergency help.
+        CheckConstraint(
+            "reason = 'emergency' OR (name IS NOT NULL AND phone IS NOT NULL)",
+            name="someone_to_call",
+        ),
+        CheckConstraint(r"phone ~ '^\+[1-9][0-9]{6,14}$'", name="phone_is_e164"),
+    )
+
+    call_id: Mapped[uuid.UUID]
+    reason: Mapped[str]
+    summary: Mapped[str]
+    name: Mapped[str | None]
+    phone: Mapped[str | None]
+    status: Mapped[str] = mapped_column(server_default="open")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

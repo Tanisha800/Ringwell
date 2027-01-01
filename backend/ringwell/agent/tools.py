@@ -6,6 +6,7 @@ The business, the call and the time come from the server. The LLM cannot choose 
 """
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from ringwell.services.errors import (
     ChangeTooLate,
     ConfirmationExpired,
     DetailsChanged,
+    EmergencyReported,
     IdentityNotVerified,
     InvalidDates,
     InvalidPhone,
@@ -43,6 +45,8 @@ from ringwell.services.errors import (
     SlotNotAvailable,
     TooManyIdentityAttempts,
 )
+
+logger = logging.getLogger(__name__)
 
 # The whole result goes to the LLM, so a long search would use up the free token quota.
 MAX_DAYS_PER_SEARCH = 14
@@ -64,17 +68,23 @@ START_AGAIN = (
     "and ask again."
 )
 
+EMERGENCY_ADVICE = (
+    "Tell the caller to contact their local emergency services now. Booking has stopped for the "
+    "rest of this call, so do not offer it."
+)
+
 # What the LLM should do next, for errors where the message alone is not enough.
 ADVICE = {
     IdentityNotVerified.code: "Do not say which detail was wrong, because you do not know. Ask "
     "the caller to check both their full name and phone number.",
-    TooManyIdentityAttempts.code: "Do not try again. Offer to pass the caller to a person.",
+    TooManyIdentityAttempts.code: "Do not try again. Offer a callback from a person.",
     InvalidPhone.code: "Ask for the whole number, including the area code.",
     BookingNotFound.code: "Use find_booking to get the right booking_id.",
-    ChangeTooLate.code: "Offer to pass the caller to a person.",
+    ChangeTooLate.code: "Offer a callback from a person.",
     PendingActionNotFound.code: START_AGAIN,
     ConfirmationExpired.code: START_AGAIN,
     DetailsChanged.code: START_AGAIN,
+    EmergencyReported.code: EMERGENCY_ADVICE,
 }
 
 
@@ -179,16 +189,26 @@ def build_read_tools(session: CallSession) -> list[llm.Tool]:
     ]
 
 
-def build_tool[Arguments: Arguments](
+def refuse_after_emergency(session: CallSession, _arguments: Arguments) -> None:
+    session.call.refuse_after_emergency()
+
+
+def build_tool[Args: Arguments](
     session: CallSession,
     name: str,
     description: str,
-    arguments_type: type[Arguments],
-    run: Callable[[CallSession, BusinessContext, Arguments], Awaitable[dict[str, Any]]],
+    arguments_type: type[Args],
+    run: Callable[[CallSession, BusinessContext, Args], Awaitable[dict[str, Any]]],
     properties: dict[str, Any] | None = None,
     required: list[str] | None = None,
+    *,
+    before: Callable[[CallSession, Args], None] = refuse_after_emergency,
 ) -> llm.Tool:
-    """Wrap a function so that it runs in one transaction and explains its errors."""
+    """Wrap a function so that it runs in one transaction and explains its errors.
+
+    `before` runs without the database. Every tool refuses to work after an emergency unless
+    it says otherwise, so a new tool cannot forget the rule.
+    """
 
     async def tool(raw_arguments: dict[str, object]) -> dict[str, Any]:
         try:
@@ -200,19 +220,27 @@ def build_tool[Arguments: Arguments](
             )
             raise llm.ToolError(f"Wrong arguments. {'; '.join(problems)}") from None
         try:
-            async with (
-                session.one_at_a_time,
-                session.database.business_session(session.business_id) as transaction,
-            ):
-                context = await BusinessContext.load(
-                    transaction, session.business_id, session.clock()
-                )
-                try:
-                    return await run(session, context, arguments)
-                except SlotNotAvailable as error:
-                    raise llm.ToolError(_explain_lost_slot(context, error)) from error
+            async with session.one_at_a_time:
+                before(session, arguments)
+                return await run_in_transaction(arguments)
         except ServiceError as error:
             raise llm.ToolError(f"{error}. {ADVICE.get(error.code, '')}".strip()) from error
+        except llm.ToolError:
+            raise
+        except Exception as error:
+            if not session.call.emergency:
+                raise  # LiveKit logs it and tells the LLM only that something went wrong.
+            # Even if the request cannot be saved, the caller must be told to get help.
+            logger.exception("An emergency could not be saved")
+            raise llm.ToolError(EMERGENCY_ADVICE) from error
+
+    async def run_in_transaction(arguments: Args) -> dict[str, Any]:
+        async with session.database.business_session(session.business_id) as transaction:
+            context = await BusinessContext.load(transaction, session.business_id, session.clock())
+            try:
+                return await run(session, context, arguments)
+            except SlotNotAvailable as error:
+                raise llm.ToolError(_explain_lost_slot(context, error)) from error
 
     return function_tool(
         tool,
