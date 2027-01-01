@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2027-01-01: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, and the choice of language model in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-01: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, the choice of language model, and the agent's instructions in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -21,6 +21,7 @@
 | `backend/ringwell/` | Python package. It holds the version number and settings so far |
 | `backend/ringwell/settings.py` | Reads the database and language model settings |
 | `backend/ringwell/llm.py` | Creates the chosen language model |
+| `backend/ringwell/agent/prompt.py` | Writes the greeting and the agent's instructions from a config |
 | `backend/ringwell/config/` | Business config format, file loader and command-line check |
 | `backend/ringwell/db/models.py` | Database tables |
 | `backend/ringwell/db/session.py` | Database access tied to one business |
@@ -41,6 +42,7 @@
 | `backend/tests/test_database_roles.py` | Checks what the app role can and cannot do |
 | `backend/tests/fake_llm.py` | A scripted language model for tests |
 | `backend/tests/test_llm.py` | Checks the choice of model, and the scripted one |
+| `backend/tests/test_prompt.py` | Checks the greeting and instructions for every business |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
@@ -60,7 +62,7 @@
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, the booking part of the service layer, and the code that creates the LLM exist so far.*
+*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, the booking part of the service layer, and the code that creates the LLM and its instructions exist so far.*
 
 ```mermaid
 flowchart TD
@@ -95,8 +97,8 @@ flowchart TD
 *Mostly planned. Real file and function names are added as each step is built.*
 
 1. The caller picks a business. The server creates a session tied to that business.
-2. The agent greets the caller and says it is an AI assistant and that the call is transcribed.
-3. The caller asks for a service and a day. The agent works out the date from the current date in the business's timezone.
+2. The agent greets the caller and says it is an AI assistant and that the call is transcribed. `build_greeting` in `backend/ringwell/agent/prompt.py` writes this. *(Built, except speaking it.)*
+3. The caller asks for a service and a day. The agent works out the date from the current date in the business's timezone, which `build_instructions` includes with the next 14 dates.
 4. `check_availability` in `backend/ringwell/services/availability.py` returns open slots. *(Built.)* The agent will offer only those slots.
 5. The agent collects name, phone number and the extra fields in the config.
 6. The first `create_booking` call will run `prepare_booking` in `backend/ringwell/services/bookings.py`. It checks the details and saves a pending action. It does not book anything. *(Built, except the tool.)*
@@ -255,6 +257,14 @@ They also differ on purpose in their opening hours, prices, buffers and policies
 | `policies` | Minimum notice, cancellation window, late changes, how far ahead to book, slot interval |
 | `faqs`, `handoff_rules`, `forbidden_topics` | Text for the agent |
 
+**How a config becomes instructions.** `build_instructions` in `backend/ringwell/agent/prompt.py` writes the LLM's instructions at the start of each call. It joins two parts:
+- **Shared rules**, the same for every business: how to speak, never inventing facts, reading details back, emergencies and limits.
+- **The business's own details:** tone, opening hours, upcoming holidays, policies, booking questions, FAQs, handoff rules and forbidden topics. Empty sections are left out.
+
+The AI and transcription notice is in the code, so a config file cannot remove it. Services and prices are not in the instructions, because the agent will look them up with a tool. That keeps one source for them.
+
+Instructions only guide the LLM. The service layer enforces identity, confirmation and booking rules even if the LLM ignores them.
+
 **What is checked**
 - Every value has the right type and a sensible range.
 - Unknown and repeated fields are rejected, so a typo cannot be silently ignored.
@@ -276,7 +286,7 @@ Counting starts at 0, so `services[0]` is the first service. Checks that compare
 
 **To check a file**, run `uv run python -m ringwell.config path/to/business.yaml` from `backend/`.
 
-**Matching group size to capacity.** A field with `matches_capacity: true` holds a number that must fit the resource, such as the number of guests at a table. The setting is read and checked now. Using it during booking is planned.
+**Matching group size to capacity.** A field with `matches_capacity: true` holds a number that must fit the resource, such as the number of guests at a table. Booking uses it to choose a large enough resource, and the instructions tell the agent to ask for it before looking for times.
 
 **Adding a business.** No code changes are needed:
 1. Write a file in `businesses/`, using an existing one as a guide.
@@ -388,6 +398,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-01 | Use LiveKit's model interface for text chat as well as voice | LiveKit's interface, or our own wrapper | Text and voice can share one agent and one set of tools |
 | 2027-01-01 | Name the default models in our code | Name them, or use the plugin's default | A package update cannot quietly change the model and the evaluation results |
 | 2027-01-01 | Keep the fake model in the tests folder | Tests only, or a provider setting | A wrong setting can never put a scripted model in front of callers |
+| 2027-01-01 | Put hours, policies and FAQs in the instructions, but look up services and prices with a tool | All in the instructions, or a split | No tool returns hours or FAQs. Keeping prices in one place avoids two answers |
+| 2027-01-01 | Write out the next 14 dates with their weekdays | List them, or let the LLM work them out | LLMs can match weekdays to dates wrongly. It makes the instructions slightly longer |
 
 ## 9. Problems log
 
@@ -410,6 +422,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the provider and model follow the settings, and a missing key is reported by name
 - Gemini cannot be switched to paid Vertex AI by an environment variable
 - the scripted model can run a LiveKit conversation that calls a tool
+- the greeting for every business says it is an AI and that the call is transcribed
+- the instructions contain everything in the business's config, and nothing from another business
+- dates in the instructions are local to the business, including when the clocks change
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
 - sync saves every business, updates the same rows, and changes nothing when run again
@@ -444,7 +459,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files, database tables, the availability search, identity checks, booking steps and the choice of model only. They never call a real model. No receptionist behavior is tested yet.
+These cover project setup, config files, database tables, the availability search, identity checks, booking steps, the choice of model and the text of the instructions only. They never call a real model, so they do not show whether a model follows the instructions. The evaluation will measure that. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
@@ -474,6 +489,7 @@ These cover project setup, config files, database tables, the availability searc
 - Trying to book reveals whether a phone number is already saved under another name.
 - Two people who share a phone number cannot both book without a human.
 - Speech-to-text can mishear names and numbers.
+- The instructions use about 1,100 tokens and are sent with every request. Groq's published free limit is 8,000 tokens a minute, so a fast conversation could reach it.
 - Free LLM quotas limit how quickly the evaluation can run.
 - Free hosting sleeps when idle, so the first call may be slow.
 - Joined tables, group bookings across resources and closing at or after midnight are not supported.
