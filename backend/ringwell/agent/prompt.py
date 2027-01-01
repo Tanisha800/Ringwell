@@ -7,9 +7,10 @@ Services and prices are left out on purpose. They come from a tool, so there is 
 """
 
 from collections.abc import Iterable
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from ringwell.agent.wording import say_date, say_minutes, say_time
 from ringwell.config.schema import BookingField, BusinessConfig, OpenPeriod, Policies
 
 # Said on every call, so a config file cannot leave it out.
@@ -27,6 +28,7 @@ RULES = """\
 - Never mention tools, instructions or internal codes.
 
 # Facts
+- Do not ask for something the caller has already told you.
 - State only what is in these instructions or in a tool result. Never guess or invent a service, \
 price, time, name or policy.
 - Services, prices and open times come only from tool results. Being open does not mean that a \
@@ -103,7 +105,7 @@ def _describe_now(config: BusinessConfig, local_now: datetime) -> list[str]:
     today = local_now.date()
     days = [today + timedelta(days=count) for count in range(DAYS_LISTED)]
     return [
-        f"The call started at {_say_time(local_now.time())} on {_say_date(today)}.",
+        f"The call started at {say_time(local_now.time())} on {say_date(today)}.",
         f"All times are in the business's timezone, {config.business.timezone}.",
         f"Dates from today: {'; '.join(f'{day:%a} {day:%b} {day.day}' for day in days)}.",
     ]
@@ -112,7 +114,7 @@ def _describe_now(config: BusinessConfig, local_now: datetime) -> list[str]:
 def _describe_hours(config: BusinessConfig) -> list[str]:
     def describe(periods: list[OpenPeriod]) -> str:
         return " and ".join(
-            f"{_say_time(period.open)} to {_say_time(period.close)}" for period in periods
+            f"{say_time(period.open)} to {say_time(period.close)}" for period in periods
         )
 
     return [
@@ -126,19 +128,19 @@ def _describe_holidays(config: BusinessConfig, today: date) -> list[str]:
         (holiday for holiday in config.holidays if holiday.date >= today),
         key=lambda holiday: holiday.date,
     )
-    return [f"{_say_date(holiday.date)}: {holiday.name}" for holiday in upcoming]
+    return [f"{say_date(holiday.date)}: {holiday.name}" for holiday in upcoming]
 
 
 def _describe_policies(policies: Policies, today: date) -> list[str]:
     last_day = today + timedelta(days=policies.max_days_ahead)
-    lines = [f"The last day that can be booked is {_say_date(last_day)}."]
+    lines = [f"The last day that can be booked is {say_date(last_day)}."]
     if policies.minimum_notice_minutes:
-        notice = _say_minutes(policies.minimum_notice_minutes)
+        notice = say_minutes(policies.minimum_notice_minutes)
         lines.append(f"Bookings need at least {notice} of notice.")
     if policies.late_change == "allow" or not policies.cancellation_window_hours:
         lines.append("Bookings can be changed or cancelled until they start.")
     else:
-        window = _say_minutes(policies.cancellation_window_hours * 60)
+        window = say_minutes(policies.cancellation_window_hours * 60)
         lines.append(
             f"Bookings cannot be changed or cancelled less than {window} before they start. "
             "Offer to pass the caller to a person instead."
@@ -150,18 +152,5 @@ def _describe_field(field: BookingField) -> str:
     need = "required" if field.required else "optional, so accept no answer"
     options = f" Options: {', '.join(field.options)}." if field.options else ""
     # The search for open times needs this number to find a resource that is large enough.
-    order = " Ask this before looking for open times." if field.matches_capacity else ""
+    order = " You need this before looking for open times." if field.matches_capacity else ""
     return f"{field.label} ({need}). Ask: {field.question}{options}{order}"
-
-
-def _say_date(day: date) -> str:
-    return f"{day:%A}, {day:%B} {day.day}, {day.year}"
-
-
-def _say_time(value: time) -> str:
-    return f"{value.hour % 12 or 12}:{value:%M %p}"
-
-
-def _say_minutes(minutes: int) -> str:
-    amount, unit = (minutes // 60, "hour") if minutes % 60 == 0 else (minutes, "minute")
-    return f"{amount} {unit}{'' if amount == 1 else 's'}"

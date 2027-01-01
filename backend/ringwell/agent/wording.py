@@ -1,0 +1,34 @@
+"""Writes dates, times and prices in words the agent can read out."""
+
+from datetime import date, datetime, time
+
+from ringwell.config.schema import Price
+
+
+def say_date(day: date) -> str:
+    return f"{day:%A}, {day:%B} {day.day}, {day.year}"
+
+
+def say_time(value: time) -> str:
+    return f"{value.hour % 12 or 12}:{value:%M %p}"
+
+
+def say_moment(local: datetime) -> str:
+    return f"{say_date(local.date())} at {say_time(local.time())}"
+
+
+def say_minutes(minutes: int) -> str:
+    amount, unit = (minutes // 60, "hour") if minutes % 60 == 0 else (minutes, "minute")
+    return f"{amount} {unit}{'' if amount == 1 else 's'}"
+
+
+def say_price(price: Price, currency: str) -> str:
+    match price.type:
+        case "fixed":
+            return f"{price.amount:.2f} {currency}"
+        case "from":
+            return f"starts at {price.amount:.2f} {currency}"
+        case "free":
+            return "free"
+        case "on_request":
+            return "no set price, a person must quote it"

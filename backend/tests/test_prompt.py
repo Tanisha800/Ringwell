@@ -126,7 +126,7 @@ def test_late_changes_are_allowed_when_the_business_allows_them(changes: dict[st
 def test_group_size_is_asked_before_looking_for_times():
     size = {"key": "size", "label": "Size", "type": "integer", "required": True, "question": "?"}
 
-    hint = "Ask this before looking for open times."
+    hint = "You need this before looking for open times."
     matching = make_config(booking_fields=[size | {"matches_capacity": True}])
     assert hint in build_instructions(matching, NOW)
     assert hint not in build_instructions(make_config(booking_fields=[size]), NOW)
