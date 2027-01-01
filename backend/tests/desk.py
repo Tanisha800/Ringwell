@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from ringwell.agent.call_session import CallSession
 from ringwell.db.models import Booking, Customer
 from ringwell.db.session import Database
 from ringwell.services.bookings import (
@@ -19,6 +20,7 @@ from ringwell.services.bookings import (
     prepare_booking,
 )
 from ringwell.services.call import CallState
+from ringwell.services.call_log import start_call
 from ringwell.services.context import BusinessContext
 
 CHICAGO = ZoneInfo("America/Chicago")
@@ -49,6 +51,19 @@ class Desk:
     async def run[T](self, step: Callable[[BusinessContext], Awaitable[T]]) -> T:
         async with self.database.business_session(self.business_id) as session:
             return await step(await BusinessContext.load(session, self.business_id, self.now))
+
+    async def new_call(self, caller_turns: int = 0) -> CallState:
+        call = await self.run(lambda context: start_call(context, "text"))
+        call.caller_turns = caller_turns
+        return call
+
+    async def open_session(self) -> CallSession:
+        """A call with everything the tools need, after the caller has spoken once."""
+        session = await CallSession.start(
+            self.database, self.business_id, "text", clock=lambda: self.now
+        )
+        session.call.caller_spoke()
+        return session
 
     async def prepare(self, call: CallState, **changes: Any) -> PreparedBooking:
         return await self.run(lambda context: prepare_booking(context, call, request(**changes)))

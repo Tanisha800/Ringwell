@@ -4,7 +4,8 @@ from typing import Any
 
 from livekit.agents import llm
 
-from ringwell.agent.tools import EMERGENCY_ADVICE, Arguments, CallSession, build_tool
+from ringwell.agent.call_session import CallSession
+from ringwell.agent.tools import EMERGENCY_ADVICE, Arguments, build_tool
 from ringwell.services.context import BusinessContext
 from ringwell.services.handoff import HandoffReason, request_callback
 

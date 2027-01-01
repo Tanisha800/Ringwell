@@ -5,21 +5,17 @@ Each tool checks its arguments, then calls a service.
 The business, the call and the time come from the server. The LLM cannot choose them.
 """
 
-import asyncio
 import logging
-import uuid
 from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from itertools import groupby
 from typing import Any
 
 from livekit.agents import function_tool, llm
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from ringwell.agent.call_session import CallSession
 from ringwell.agent.wording import say_date, say_moment, say_price
-from ringwell.config import BusinessConfig
-from ringwell.db.session import Database
 from ringwell.services.availability import (
     DayAvailability,
     NoSlotsReason,
@@ -28,7 +24,6 @@ from ringwell.services.availability import (
 )
 from ringwell.services.booking_changes import ExistingBooking, find_bookings
 from ringwell.services.bookings import BookingDetails
-from ringwell.services.call import CallState
 from ringwell.services.context import BusinessContext
 from ringwell.services.customers import verify_customer
 from ringwell.services.errors import (
@@ -86,22 +81,6 @@ ADVICE = {
     DetailsChanged.code: START_AGAIN,
     EmergencyReported.code: EMERGENCY_ADVICE,
 }
-
-
-@dataclass
-class CallSession:
-    """Everything the tools need for one call. All of it is set by the server."""
-
-    database: Database
-    business_id: uuid.UUID
-    config: BusinessConfig
-    call: CallState = field(default_factory=CallState)
-    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
-    # The arguments the caller is being asked to agree to, by confirmation ID.
-    prepared: dict[uuid.UUID, dict[str, Any]] = field(default_factory=dict)
-    # An LLM can ask for several tools at once. Running them one at a time means that
-    # guesses made together still count towards the limit on identity attempts.
-    one_at_a_time: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class Arguments(BaseModel):
@@ -211,6 +190,11 @@ def build_tool[Args: Arguments](
     """
 
     async def tool(raw_arguments: dict[str, object]) -> dict[str, Any]:
+        with session.recorder.record_tool(name, raw_arguments) as record:
+            record.result = await check_and_run(raw_arguments)
+            return record.result
+
+    async def check_and_run(raw_arguments: dict[str, object]) -> dict[str, Any]:
         try:
             arguments = arguments_type.model_validate(raw_arguments)
         except ValidationError as error:

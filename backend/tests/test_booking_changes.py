@@ -104,7 +104,7 @@ async def booking_id(desk: Desk, call: CallState) -> uuid.UUID:
 async def test_caller_finds_only_their_own_upcoming_bookings(
     desk: Desk, changes: Changes, call: CallState, booking_id: uuid.UUID
 ):
-    eve = CallState()
+    eve = await desk.new_call()
     await desk.book(eve, starts_at=monday(14), **EVE)
     later = await desk.book(call, starts_at=monday(13))
     cancelled = await desk.book(call, starts_at=monday(9))
@@ -122,7 +122,7 @@ async def test_caller_finds_only_their_own_upcoming_bookings(
 async def test_nothing_is_possible_before_identity_is_verified(
     changes: Changes, booking_id: uuid.UUID
 ):
-    stranger = CallState()
+    stranger = await changes.desk.new_call()
 
     for attempt in (
         changes.find(stranger),
@@ -138,7 +138,7 @@ async def test_nothing_is_possible_before_identity_is_verified(
 async def test_someone_elses_booking_looks_like_it_does_not_exist(
     desk: Desk, changes: Changes, booking_id: uuid.UUID
 ):
-    eve = CallState()
+    eve = await desk.new_call()
     await desk.book(eve, starts_at=monday(14), **EVE)
 
     messages = set()
@@ -156,7 +156,7 @@ async def test_someone_elses_booking_looks_like_it_does_not_exist(
 async def test_returning_caller_can_verify_and_cancel(
     changes: Changes, desk: Desk, booking_id: uuid.UUID
 ):
-    new_call = CallState()
+    new_call = await desk.new_call()
     await changes.verify(new_call, "ada example", "(312) 555-0123")
 
     await changes.cancel(new_call, booking_id)
@@ -181,7 +181,7 @@ async def test_moving_updates_the_same_booking(
     assert booking.starts_at == utc(monday(14))
     assert booking.ends_at == booking.blocked_until == utc(monday(15))
     # The old time is free again.
-    await desk.book(CallState(), resource_key="ann", **EVE)
+    await desk.book(await desk.new_call(), resource_key="ann", **EVE)
 
 
 async def test_move_keeps_the_resource_if_it_is_free(desk: Desk, changes: Changes, call: CallState):
@@ -219,7 +219,7 @@ async def test_booking_does_not_block_its_own_move(
 ):
     policies = CONFIG["policies"] | {"slot_interval_minutes": 30}
     desk = Desk(database, save_config(CONFIG | {"policies": policies}), owner_engine)
-    call = CallState()
+    call = await desk.new_call()
     booking = await desk.book(call)
 
     # 10:30 overlaps the booking's current time, 10:00 to 11:00.
@@ -232,7 +232,7 @@ async def test_failed_move_keeps_the_original_time(
     desk: Desk, changes: Changes, call: CallState, booking_id: uuid.UUID
 ):
     prepared = await changes.prepare_move(call, booking_id, monday(14))
-    await desk.book(CallState(), starts_at=monday(14), **EVE)
+    await desk.book(await desk.new_call(), starts_at=monday(14), **EVE)
     call.caller_spoke()
 
     with pytest.raises(SlotNotAvailable):
@@ -248,7 +248,7 @@ async def test_cancelling_keeps_the_record_and_frees_the_time(
     await changes.cancel(call, booking_id)
 
     assert [(b.id, b.status) for b in desk.saved(Booking)] == [(booking_id, "cancelled")]
-    await desk.book(CallState(), resource_key="ann", **EVE)
+    await desk.book(await desk.new_call(), resource_key="ann", **EVE)
     with pytest.raises(BookingNotFound):
         await changes.prepare_cancel(call, booking_id)
 
@@ -311,7 +311,7 @@ async def test_booking_changed_on_another_call_needs_a_new_yes(
 ):
     cancellation = await changes.prepare_cancel(call, booking_id)
     call.caller_spoke()
-    other_call = CallState()
+    other_call = await changes.desk.new_call()
     await changes.verify(other_call, "Ada Example", "312 555 0123")
     await changes.move(other_call, booking_id, monday(14))
 
@@ -330,7 +330,7 @@ async def test_late_changes_follow_the_business_rule(
     policies = CONFIG["policies"] | {"late_change": policy}
     desk = Desk(database, save_config(CONFIG | {"policies": policies}), owner_engine)
     changes = Changes(desk)
-    call = CallState()
+    call = await desk.new_call()
     booking_id = (await desk.book(call)).booking_id
 
     desk.now = utc(MONDAY_10) - timedelta(hours=24)
@@ -357,7 +357,7 @@ async def test_started_booking_cannot_change_even_if_late_changes_are_allowed(
 ):
     policies = CONFIG["policies"] | {"late_change": "allow"}
     desk = Desk(database, save_config(CONFIG | {"policies": policies}), owner_engine)
-    call = CallState()
+    call = await desk.new_call()
     booking_id = (await desk.book(call)).booking_id
 
     desk.now = utc(MONDAY_10)

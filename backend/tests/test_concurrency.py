@@ -61,7 +61,7 @@ def overlapping_pairs(engine: Engine) -> int:
 
 async def ready_to_confirm(desk: Desk, number: int, **request: Any) -> tuple[CallState, uuid.UUID]:
     """A caller who has heard the details and said yes."""
-    call = CallState()
+    call = await desk.new_call()
     prepared = await desk.prepare(call, **caller(number), **request)
     call.caller_spoke()
     return call, prepared.pending_id
@@ -103,7 +103,7 @@ async def test_constraint_alone_still_allows_only_one_booking(
 
 
 async def test_new_bookings_and_moves_compete_fairly(desk: Desk, owner_engine: Engine):
-    mover = CallState()
+    mover = await desk.new_call()
     booked = await desk.book(mover, **caller(0), resource_key="ann")
     target = datetime(2027, 3, 1, 14)
     move = await desk.run(
@@ -133,7 +133,7 @@ async def test_businesses_do_not_compete_with_each_other(
     ]
 
     results = await outcomes(
-        [desk.book(CallState(), **caller(0), resource_key="ann") for desk in desks]
+        [desk.book(await desk.new_call(), **caller(0), resource_key="ann") for desk in desks]
     )
 
     assert results == {"done": 2}
@@ -151,7 +151,7 @@ async def test_busy_day_of_mixed_requests_never_double_books(
     refused: Counter[str] = Counter()
 
     async def make_calls(number: int) -> None:
-        call = CallState()
+        call = await desk.new_call()
         first, *moves = plans[number]
         try:
             booking = await desk.book(call, **caller(number), starts_at=first)

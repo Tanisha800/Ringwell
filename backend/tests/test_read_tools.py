@@ -13,8 +13,9 @@ from livekit.agents.llm import ToolError
 from desk import Desk
 from factories import CONFIG
 from fake_llm import FakeLLM, ToolCall
+from ringwell.agent.call_session import CallSession
 from ringwell.agent.prompt import build_instructions
-from ringwell.agent.tools import NO_SLOTS, CallSession, build_read_tools
+from ringwell.agent.tools import NO_SLOTS, build_read_tools
 from ringwell.config import BusinessConfig, load_configs
 from ringwell.db.session import Database
 from ringwell.services import customers
@@ -25,15 +26,6 @@ ADA = {"name": "Ada Example", "phone": "312 555 0123"}
 MONDAY = "2027-03-01"
 
 
-def open_session(desk: Desk, config: dict[str, Any] = CONFIG) -> CallSession:
-    return CallSession(
-        desk.database,
-        desk.business_id,
-        BusinessConfig.model_validate(config),
-        clock=lambda: desk.now,
-    )
-
-
 async def use(session: CallSession, name: str, /, **arguments: Any) -> dict[str, Any]:
     [tool] = [tool for tool in build_read_tools(session) if tool.info.name == name]
     return await tool(raw_arguments=arguments)
@@ -41,7 +33,7 @@ async def use(session: CallSession, name: str, /, **arguments: Any) -> dict[str,
 
 def schemas(config: BusinessConfig) -> dict[str, dict[str, Any]]:
     """What the LLM is told about each tool. No database is needed for this."""
-    session = CallSession(None, uuid.uuid4(), config)
+    session = CallSession(None, uuid.uuid4(), config, CallState(uuid.uuid4()), None)
     return {
         tool.info.name: tool.info.raw_schema["parameters"] for tool in build_read_tools(session)
     }
@@ -84,8 +76,8 @@ async def test_services_come_with_prices_in_words(
         ],
         "resources": [{"key": "ann", "name": "Ann", "type": "any", "services": keys}],
     }
-    config = BusinessConfig.model_validate(content)
-    result = await use(CallSession(database, save_config(content), config), "get_services")
+    session = await CallSession.start(database, save_config(content), "text")
+    result = await use(session, "get_services")
 
     assert [service["price"] for service in result["services"]] == [
         "55.00 USD",
@@ -105,7 +97,9 @@ async def test_services_come_with_prices_in_words(
 async def test_free_times_are_grouped_into_local_ranges(desk: Desk, call: CallState):
     await desk.book(call, resource_key="ann")
 
-    result = await use(open_session(desk), "check_availability", service="hour", first_day=MONDAY)
+    result = await use(
+        await desk.open_session(), "check_availability", service="hour", first_day=MONDAY
+    )
 
     assert "every 60 minutes" in result["how_to_read"]
     assert result["days"] == [
@@ -122,7 +116,7 @@ async def test_free_times_are_grouped_into_local_ranges(desk: Desk, call: CallSt
 
 async def test_days_without_times_say_why(desk: Desk):
     result = await use(
-        open_session(desk),
+        await desk.open_session(),
         "check_availability",
         service="hour",
         first_day="2027-03-08",
@@ -155,12 +149,12 @@ async def test_wrong_arguments_are_explained(desk: Desk, arguments: dict[str, st
     values = {"service": "hour", "first_day": MONDAY} | arguments
 
     with pytest.raises(ToolError, match=message):
-        await use(open_session(desk), "check_availability", **values)
+        await use(await desk.open_session(), "check_availability", **values)
 
 
 async def test_a_verified_caller_hears_about_their_booking(desk: Desk, call: CallState):
     booked = await desk.book(call)
-    session = open_session(desk)
+    session = await desk.open_session()
 
     result = await use(session, "find_booking", **ADA)
 
@@ -181,7 +175,7 @@ async def test_a_verified_caller_hears_about_their_booking(desk: Desk, call: Cal
 
 async def test_a_wrong_name_and_an_unknown_number_get_the_same_answer(desk: Desk, call: CallState):
     await desk.book(call)
-    session = open_session(desk)
+    session = await desk.open_session()
 
     messages = []
     for wrong in ({"name": "Eve Other"}, {"phone": "312 555 0199"}):
@@ -206,7 +200,7 @@ async def test_guesses_sent_together_still_count_towards_the_limit(
         return await find_by_phone(*arguments)
 
     monkeypatch.setattr(customers, "_find_by_phone", find_slowly)
-    session = open_session(desk)
+    session = await desk.open_session()
     guesses = [ADA | {"name": f"Guess {letter}"} for letter in "abcdefgh"]
 
     # The last one is right, but it comes after too many wrong ones.
@@ -225,15 +219,15 @@ async def test_one_business_cannot_find_anothers_booking(
 ):
     await desk.book(call)
     other = CONFIG | {"business": CONFIG["business"] | {"slug": "other"}}
-    session = open_session(desk, other)
-    session.business_id = save_config(other, CONFIG)
+    desk.business_id = save_config(other, CONFIG)
+    session = await desk.open_session()
 
     with pytest.raises(ToolError, match="could not be matched"):
         await use(session, "find_booking", **ADA)
 
 
 async def test_an_agent_can_use_the_tools_in_a_conversation(desk: Desk):
-    session = open_session(desk)
+    session = await desk.open_session()
     fake = FakeLLM(
         [
             ToolCall("check_availability", {"service": "hour", "first_day": "soon"}),

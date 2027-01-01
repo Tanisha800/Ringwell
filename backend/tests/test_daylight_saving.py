@@ -17,7 +17,6 @@ from desk import CHICAGO, Desk
 from factories import CONFIG
 from ringwell.db.session import Database
 from ringwell.services.availability import NoSlotsReason, Slot, check_availability
-from ringwell.services.call import CallState
 from ringwell.services.errors import SlotNotAvailable
 
 SPRING = date(2027, 3, 14)
@@ -104,7 +103,7 @@ async def test_time_that_does_not_exist_is_refused_not_moved(make_desk: MakeDesk
     desk = make_desk(datetime(2027, 3, 10, tzinfo=UTC))
 
     with pytest.raises(SlotNotAvailable) as caught:
-        await desk.prepare(CallState(), starts_at=datetime(2027, 3, 14, 2))
+        await desk.prepare(await desk.new_call(), starts_at=datetime(2027, 3, 14, 2))
 
     assert caught.value.day is not None
     assert "03:00" in local_times(caught.value.day.slots)
@@ -113,7 +112,7 @@ async def test_time_that_does_not_exist_is_refused_not_moved(make_desk: MakeDesk
 async def test_repeated_time_means_the_first_one(make_desk: MakeDesk):
     desk = make_desk(datetime(2027, 11, 1, tzinfo=UTC))
 
-    prepared = await desk.prepare(CallState(), starts_at=datetime(2027, 11, 7, 1))
+    prepared = await desk.prepare(await desk.new_call(), starts_at=datetime(2027, 11, 7, 1))
 
     assert prepared.details.starts_at == datetime(2027, 11, 7, 6, tzinfo=UTC)
 

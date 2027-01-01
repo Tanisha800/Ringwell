@@ -2,19 +2,18 @@
 
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from livekit.agents.llm import ToolError
 
 from desk import Desk
 from factories import CONFIG
-from ringwell.agent.tools import CallSession, build_read_tools
+from ringwell.agent.call_session import CallSession
+from ringwell.agent.tools import build_read_tools
 from ringwell.agent.write_tools import build_write_tools
-from ringwell.config import BusinessConfig
 from ringwell.db.models import Booking
 from ringwell.db.session import Database
-from ringwell.services.call import CallState
 
 ADA = {"name": "Ada Example", "phone": "312 555 0123"}
 TEN = {"service": "hour", "day": "2027-03-01", "start_time": "10:00", **ADA}
@@ -35,17 +34,15 @@ FIELDS = [
 class Caller:
     """One call, with the tools used the way an LLM uses them."""
 
-    def __init__(self, desk: Desk, config: dict[str, Any] = CONFIG) -> None:
+    def __init__(self, desk: Desk, session: CallSession) -> None:
         self.desk = desk
-        self.session = CallSession(
-            desk.database,
-            desk.business_id,
-            BusinessConfig.model_validate(config),
-            call=CallState(caller_turns=1),
-            clock=lambda: desk.now,
-        )
+        self.session = session
         tools = build_read_tools(self.session) + build_write_tools(self.session)
         self.tools = {tool.info.name: tool for tool in tools}
+
+    @classmethod
+    async def start(cls, desk: Desk) -> Self:
+        return cls(desk, await desk.open_session())
 
     async def use(self, tool: str, /, **arguments: Any) -> dict[str, Any]:
         return await self.tools[tool](raw_arguments=arguments)
@@ -65,8 +62,8 @@ class Caller:
 
 
 @pytest.fixture
-def caller(desk: Desk) -> Caller:
-    return Caller(desk)
+async def caller(desk: Desk) -> Caller:
+    return await Caller.start(desk)
 
 
 async def test_first_call_reads_back_and_second_call_books(caller: Caller):
@@ -199,8 +196,8 @@ async def test_a_confirmation_cannot_be_used_by_another_tool(caller: Caller):
 
 
 async def test_bookings_cannot_be_changed_before_the_caller_is_verified(desk: Desk):
-    booked = await Caller(desk).agree("create_booking", **TEN)
-    stranger = Caller(desk)
+    booked = await (await Caller.start(desk)).agree("create_booking", **TEN)
+    stranger = await Caller.start(desk)
 
     with pytest.raises(ToolError, match="name and phone number are needed first"):
         await stranger.use("cancel_booking", booking_id=booked["booking_id"])
@@ -214,10 +211,10 @@ async def test_bookings_cannot_be_changed_before_the_caller_is_verified(desk: De
 
 
 async def test_a_taken_time_comes_with_other_times(desk: Desk):
-    await Caller(desk).agree("create_booking", **(TEN | {"start_time": "09:00"}))
+    await (await Caller.start(desk)).agree("create_booking", **(TEN | {"start_time": "09:00"}))
 
     with pytest.raises(ToolError) as error:
-        await Caller(desk).use("create_booking", **(TEN | {"start_time": "09:00"}))
+        await (await Caller.start(desk)).use("create_booking", **(TEN | {"start_time": "09:00"}))
 
     assert "not available" in error.value.message
     assert "10:00 to 11:00" in error.value.message
@@ -252,7 +249,7 @@ async def test_extra_details_follow_the_config(
     database: Database, save_config: Callable[..., uuid.UUID], owner_engine: Any
 ):
     content = CONFIG | {"booking_fields": FIELDS}
-    caller = Caller(Desk(database, save_config(content), owner_engine), content)
+    caller = await Caller.start(Desk(database, save_config(content), owner_engine))
 
     schema = caller.tools["create_booking"].info.raw_schema["parameters"]["properties"]["details"]
     assert schema["properties"] == {

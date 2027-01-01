@@ -19,6 +19,8 @@ class Database:
             connect_args=settings.app_connection(),
             # Replaces connections that closed while idle, as a sleeping database does.
             pool_pre_ping=True,
+            # Errors would otherwise copy names and phone numbers into the server's logs.
+            hide_parameters=True,
         )
 
     @asynccontextmanager

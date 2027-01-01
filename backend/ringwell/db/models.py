@@ -216,6 +216,65 @@ class Booking(HasId, BelongsToBusiness, Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class Call(HasId, BelongsToBusiness, Base):
+    """One conversation, by text or voice."""
+
+    __tablename__ = "calls"
+    __table_args__ = (
+        UniqueConstraint("business_id", "id"),
+        CheckConstraint("channel IN ('text', 'voice')", name="channel_valid"),
+        CheckConstraint(
+            "outcome IN ('booked', 'moved', 'cancelled', 'callback', 'emergency', 'no_change')",
+            name="outcome_valid",
+        ),
+        CheckConstraint("(ended_at IS NULL) = (outcome IS NULL)", name="ended_with_an_outcome"),
+        CheckConstraint("ended_at >= started_at", name="ends_after_it_starts"),
+        Index(None, "business_id", "started_at"),
+    )
+
+    channel: Mapped[str]
+    started_at: Mapped[datetime]
+    # Empty while the call is running, and if the server stopped before it could finish.
+    ended_at: Mapped[datetime | None]
+    outcome: Mapped[str | None]
+
+
+class TranscriptTurn(HasId, BelongsToBusiness, Base):
+    __tablename__ = "transcript_turns"
+    __table_args__ = (
+        ForeignKeyConstraint(["business_id", "call_id"], ["calls.business_id", "calls.id"]),
+        UniqueConstraint("business_id", "call_id", "position"),
+        CheckConstraint("speaker IN ('caller', 'agent')", name="speaker_valid"),
+    )
+
+    call_id: Mapped[uuid.UUID]
+    # Turns and tool calls share one count, so together they show the order of events.
+    position: Mapped[int]
+    speaker: Mapped[str]
+    text: Mapped[str]
+    said_at: Mapped[datetime]
+
+
+class ToolCall(HasId, BelongsToBusiness, Base):
+    """What the LLM asked for and what it was told, including refusals."""
+
+    __tablename__ = "tool_calls"
+    __table_args__ = (
+        ForeignKeyConstraint(["business_id", "call_id"], ["calls.business_id", "calls.id"]),
+        UniqueConstraint("business_id", "call_id", "position"),
+        CheckConstraint("duration_ms >= 0", name="duration_not_negative"),
+    )
+
+    call_id: Mapped[uuid.UUID]
+    position: Mapped[int]
+    name: Mapped[str]
+    arguments: Mapped[dict[str, Any]]
+    succeeded: Mapped[bool]
+    result: Mapped[dict[str, Any]]
+    started_at: Mapped[datetime]
+    duration_ms: Mapped[int]
+
+
 class PendingAction(HasId, BelongsToBusiness, Base):
     """A change that has been prepared and read back, but not yet agreed to.
 
@@ -224,6 +283,7 @@ class PendingAction(HasId, BelongsToBusiness, Base):
 
     __tablename__ = "pending_actions"
     __table_args__ = (
+        ForeignKeyConstraint(["business_id", "call_id"], ["calls.business_id", "calls.id"]),
         ForeignKeyConstraint(
             ["business_id", "booking_id"], ["bookings.business_id", "bookings.id"]
         ),
@@ -251,6 +311,7 @@ class CallbackRequest(HasId, BelongsToBusiness, Base):
 
     __tablename__ = "callback_requests"
     __table_args__ = (
+        ForeignKeyConstraint(["business_id", "call_id"], ["calls.business_id", "calls.id"]),
         # Asking again on the same call updates the request instead of adding another.
         UniqueConstraint("business_id", "call_id"),
         CheckConstraint(

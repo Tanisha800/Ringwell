@@ -10,12 +10,15 @@ from ringwell.db.models import (
     Base,
     Booking,
     Business,
+    Call,
     CallbackRequest,
     Customer,
     PendingAction,
     Resource,
     ResourceService,
     Service,
+    ToolCall,
+    TranscriptTurn,
     WorkingHours,
 )
 
@@ -132,11 +135,37 @@ def fill_business(session: Session, slug: str) -> Business:
             idempotency_key=uuid.uuid4(),
         ),
     )
+    call = add(session, Call(business_id=business.id, channel="text", started_at=end))
+    add(
+        session,
+        TranscriptTurn(
+            business_id=business.id,
+            call_id=call.id,
+            position=1,
+            speaker="caller",
+            text="Hello",
+            said_at=end,
+        ),
+    )
+    add(
+        session,
+        ToolCall(
+            business_id=business.id,
+            call_id=call.id,
+            position=2,
+            name="example",
+            arguments={},
+            succeeded=True,
+            result={},
+            started_at=end,
+            duration_ms=1,
+        ),
+    )
     add(
         session,
         PendingAction(
             business_id=business.id,
-            call_id=uuid.uuid4(),
+            call_id=call.id,
             action="create",
             details={},
             prepared_at_turn=1,
@@ -146,7 +175,7 @@ def fill_business(session: Session, slug: str) -> Business:
     add(
         session,
         CallbackRequest(
-            business_id=business.id, call_id=uuid.uuid4(), reason="emergency", summary="Example"
+            business_id=business.id, call_id=call.id, reason="emergency", summary="Example"
         ),
     )
     return business

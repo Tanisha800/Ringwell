@@ -13,10 +13,10 @@ from typing import Any
 from livekit.agents import llm
 from pydantic import field_validator, model_validator
 
+from ringwell.agent.call_session import CallSession
 from ringwell.agent.tools import (
     START_AGAIN,
     Arguments,
-    CallSession,
     build_tool,
     describe_booking,
 )

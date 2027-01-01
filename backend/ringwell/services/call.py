@@ -9,7 +9,8 @@ from ringwell.services.errors import EmergencyReported
 
 @dataclass
 class CallState:
-    call_id: uuid.UUID = field(default_factory=uuid.uuid4)
+    # The saved call, from start_call.
+    call_id: uuid.UUID
     identity: CallerIdentity = field(default_factory=CallerIdentity)
     # How many times the caller has spoken. A change can only be confirmed after the caller
     # has replied to the read-back, so this must rise only when the caller really speaks.

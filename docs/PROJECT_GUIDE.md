@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2027-01-02: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, the choice of language model, the agent's instructions, and all seven of its tools in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-02: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, the choice of language model, the agent's instructions, all seven of its tools, and a saved record of each call in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -24,6 +24,9 @@
 | `backend/ringwell/agent/prompt.py` | Writes the greeting and the agent's instructions from a config |
 | `backend/ringwell/agent/tools.py` | The tools that look things up, and the parts shared by every tool |
 | `backend/ringwell/agent/write_tools.py` | The tools that book, move and cancel |
+| `backend/ringwell/agent/call_session.py` | One call from start to end, and what the tools share during it |
+| `backend/ringwell/agent/recorder.py` | Saves what was said and which tools ran |
+| `backend/ringwell/services/call_log.py` | Saves the start, end and outcome of a call |
 | `backend/ringwell/agent/human_tool.py` | The tool that asks for a person, and the emergency stop |
 | `backend/ringwell/services/handoff.py` | Saves callback requests |
 | `backend/ringwell/agent/wording.py` | Writes dates, times and prices in words |
@@ -51,6 +54,7 @@
 | `backend/tests/test_read_tools.py` | Checks the tools that look things up |
 | `backend/tests/test_write_tools.py` | Checks that nothing changes without a read-back and a reply |
 | `backend/tests/test_human_tool.py` | Checks callback requests and the emergency stop |
+| `backend/tests/test_call_log.py` | Checks what is saved about each call |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
@@ -113,7 +117,7 @@ flowchart TD
 7. The agent reads everything back and asks for a yes.
 8. After the caller replies, a second `create_booking` call passes the `confirmation_id` and runs `confirm_booking`, which checks everything again and books. *(Built.)*
 9. PostgreSQL accepts the booking, or rejects it if the slot was just taken. *(Built.)* If rejected, the agent will offer other slots.
-10. The transcript, tool calls and delays are saved.
+10. The transcript and tool calls are saved during the call, and the outcome when it ends. `CallSession` in `backend/ringwell/agent/call_session.py` does this. *(Built, except the delays.)*
 
 ## 4. Tech choices
 
@@ -185,6 +189,9 @@ There are two databases: `ringwell` for development and `ringwell_test` for test
 | `customers` | Name and phone | Business | Read, add, update |
 | `bookings` | Start, end, buffer end, status, extra fields, idempotency key | Customer, service and resource | Read, add, update |
 | `pending_actions` | A prepared change, when it was prepared, when it expires, the booking it makes or changes | Call, and the booking once made | Read, add, update |
+| `calls` | Text or voice, start, end, outcome | Business | Read, add, update |
+| `transcript_turns` | Who spoke, what they said, when, and its place in the call | Call | Read, add |
+| `tool_calls` | Tool name, arguments, result or refusal, how long it took, and its place in the call | Call | Read, add |
 | `callback_requests` | Why a person is needed, a summary, name and phone, open or done | Call | Read, add, update |
 
 Constraints:
@@ -199,15 +206,9 @@ Constraints:
 
 A resource with no rows in `working_hours` follows the business hours. Holidays, FAQs and policies stay in the `config` column.
 
-`pending_actions.call_id` and `callback_requests.call_id` will become foreign keys when the `calls` table is built.
+Pending actions, callback requests, turns and tool calls all point to a saved call.
 
-### Planned tables
-
-| Table | Holds | Belongs to |
-|---|---|---|
-| `calls` | Channel, start, end, outcome | Business |
-| `transcript_turns` | What was said, and the delays | Call |
-| `tool_calls` | Tool name, arguments, result, duration | Call and turn |
+**Planned:** the delays of each turn will be added to `transcript_turns`.
 
 ### The rule that prevents double-booking
 
@@ -368,11 +369,18 @@ Names match if only capitals, accents, spaces or punctuation differ. Different s
 2. With only the `confirmation_id`, after the caller says yes. The tool makes the change.
 
 Three checks are in code, not left to the LLM:
-- The caller must have spoken between the two calls. The text chat and voice agent, both planned, will count the caller's turns.
+- The caller must have spoken between the two calls. `CallSession.follow` counts the caller's turns from the conversation.
 - If the second call carries different details, such as a new time after "yes, but make it eleven", it is refused. The new details must be read back first.
 - A `confirmation_id` works only on the same call, for the same kind of change, and for 10 minutes.
 
 When a time is taken, the error includes that day's other times, which saves a request. Extra details, such as party size, are described to the LLM from the config.
+
+**What is saved about a call.** `CallSession.start` saves the call, `follow` listens to the conversation, and `end` saves the outcome.
+- Turns and tool calls share one count, so together they show the exact order of events.
+- Refused tool calls are saved with the reason the LLM was given. For an unexpected error, only its type is saved.
+- Rows are saved in the background, so the caller does not wait. If a row cannot be saved, the call carries on and the failure is logged without what was said.
+- The outcome comes from the database, not from the LLM. If several things happened, an emergency counts first, then a callback, then the last booking change.
+- If the server stops during a call, the call stays without an end, and its last few rows may be missing.
 
 **How a caller reaches a person.** Calls cannot be transferred, so the agent offers a callback. `request_human` in `backend/ringwell/agent/human_tool.py` saves the reason, a short summary, a name and a phone number. Staff will see these in the dashboard. *(Dashboard planned.)*
 - The reason comes from a fixed list, so the evaluation can count unnecessary handoffs.
@@ -451,6 +459,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | Stop every tool after an emergency | Every tool, or only the ones that book | Nothing should draw the caller back into booking. Any new tool is stopped too unless it says otherwise |
 | 2027-01-02 | Keep the stop for the whole call | Whole call, or let the caller continue | Code cannot tell a false alarm from a caller who is confused or in danger |
 | 2027-01-02 | Offer a callback, not a transfer | Callback, or say "connecting you" | The system cannot transfer calls, so the agent must not promise it |
+| 2027-01-02 | Save the transcript in the background | Background, or wait for each save | The caller never waits for the record. The last few rows can be lost if the server stops |
+| 2027-01-02 | Work out the outcome from the database | Database, or ask the LLM | The LLM could say it booked something when it did not |
+| 2027-01-02 | Let the app add to the transcript but not change it | Add only, or full access | A record of what happened should not be edited |
 | 2027-01-01 | Write out the next 14 dates with their weekdays | List them, or let the LLM work them out | LLMs can match weekdays to dates wrongly. It makes the instructions slightly longer |
 
 ## 9. Problems log
@@ -488,6 +499,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - a callback needs someone to call, except in an emergency
 - an emergency stops every other tool on that call, and no other call
 - the caller is told to get help even if the request cannot be saved
+- a whole conversation is saved in order, and a booking in it needs the caller's reply
+- a failed save does not stop the call, and does not put what was said in the server's log
+- the outcome of a call matches what was saved
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
 - sync saves every business, updates the same rows, and changes nothing when run again
@@ -541,11 +555,12 @@ These cover project setup, config files, database tables, the availability searc
 - `.gitignore` excludes `.env` files and private notes. A test fails if `.env.example` contains a value. It does not scan other files for secrets.
 - The database has a restricted role, ready for the app, that owns nothing and cannot change business settings.
 - Row-level security limits each app session to one business.
+- Database errors in the server's log do not include names, phone numbers or what was said.
 - Local PostgreSQL accepts connections only from the same computer.
 
 **Planned:** an admin login, call limits and automatic deletion of demo data.
 
-**Privacy:** use fake customer data only. Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
+**Privacy:** use fake customer data only. Transcripts and tool calls contain names, phone numbers and addresses, and are kept until automatic deletion is built. Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
 
 **Known limits of the design**
 - A name and phone number are weak proof of identity. The limit of three attempts applies to one call, so a new call starts again.
@@ -554,7 +569,7 @@ These cover project setup, config files, database tables, the availability searc
 - Speech-to-text can mishear names and numbers.
 - The instructions use about 1,100 tokens and are sent with every request. Groq's free limit is 8,000 tokens a minute. A quick manual check on 2027-01-01 reached it in the third short conversation.
 - In two manual checks, the Groq model asked for the party size again after the caller had already said it. Gemini did not in its one check. How often this happens is not measured yet.
-- The LLM writes the read-back in its own words and may leave something out. In one manual check, Gemini did not say which table or that it was free.
+- The LLM writes the read-back in its own words and may leave something out. In two manual checks, Gemini left out the price, once when it was "starts at" an amount. It also left out the table, name or phone number.
 - Free LLM quotas limit how quickly the evaluation can run.
 - Free hosting sleeps when idle, so the first call may be slow.
 - Joined tables, group bookings across resources and closing at or after midnight are not supported.

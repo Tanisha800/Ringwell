@@ -12,12 +12,11 @@ from sqlalchemy.orm import Session
 
 from desk import Desk
 from factories import CONFIG
+from ringwell.agent.call_session import CallSession
 from ringwell.agent.human_tool import REASONS, build_human_tool
-from ringwell.agent.tools import CallSession, build_read_tools
+from ringwell.agent.tools import build_read_tools
 from ringwell.agent.write_tools import build_write_tools
-from ringwell.config import BusinessConfig
 from ringwell.db.models import Booking, CallbackRequest
-from ringwell.services.call import CallState
 from ringwell.services.handoff import HandoffReason
 
 ADA = {"name": "Ada Example", "phone": "312 555 0123"}
@@ -25,14 +24,8 @@ TEN = {"service": "hour", "day": "2027-03-01", "start_time": "10:00", **ADA}
 
 
 @pytest.fixture
-def session(desk: Desk) -> CallSession:
-    return CallSession(
-        desk.database,
-        desk.business_id,
-        BusinessConfig.model_validate(CONFIG),
-        call=CallState(caller_turns=1),
-        clock=lambda: desk.now,
-    )
+async def session(desk: Desk) -> CallSession:
+    return await desk.open_session()
 
 
 def all_tools(session: CallSession) -> dict[str, llm.Tool]:
@@ -152,7 +145,7 @@ def _valid_arguments(tool: str) -> dict[str, Any]:
 
 async def test_an_emergency_on_one_call_does_not_affect_another(desk: Desk, session: CallSession):
     await use(session, "request_human", reason="emergency", summary="Smoke")
-    other = CallSession(desk.database, desk.business_id, session.config, clock=session.clock)
+    other = await desk.open_session()
 
     assert (await use(other, "create_booking", **TEN))["status"] == "nothing has changed yet"
 

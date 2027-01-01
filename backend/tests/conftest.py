@@ -148,5 +148,5 @@ def desk(database: Database, save_config: Callable[..., uuid.UUID], owner_engine
 
 
 @pytest.fixture
-def call() -> CallState:
-    return CallState(caller_turns=1)
+async def call(desk: Desk) -> CallState:
+    return await desk.new_call(caller_turns=1)

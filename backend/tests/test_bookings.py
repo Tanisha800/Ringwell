@@ -158,7 +158,7 @@ async def test_another_call_cannot_confirm_it(desk: Desk, call: CallState):
     prepared = await desk.prepare(call)
 
     for pending_id, other in [
-        (prepared.pending_id, CallState(caller_turns=5)),
+        (prepared.pending_id, await desk.new_call(caller_turns=5)),
         (uuid.uuid4(), call),
     ]:
         with pytest.raises(PendingActionNotFound):
@@ -169,7 +169,7 @@ async def test_slot_taken_after_the_read_back_is_refused_with_other_times(
     desk: Desk, call: CallState
 ):
     prepared = await desk.prepare(call)
-    await desk.book(CallState(), name="Eve Other", phone="312 555 0199")
+    await desk.book(await desk.new_call(), name="Eve Other", phone="312 555 0199")
     call.caller_spoke()
 
     with pytest.raises(SlotNotAvailable) as caught:
@@ -218,12 +218,12 @@ async def test_database_refusal_at_the_last_moment_is_explained(
 
 
 async def test_any_free_resource_is_used_when_none_is_requested(desk: Desk):
-    first = await desk.book(CallState())
-    second = await desk.book(CallState(), name="Eve Other", phone="312 555 0199")
+    first = await desk.book(await desk.new_call())
+    second = await desk.book(await desk.new_call(), name="Eve Other", phone="312 555 0199")
 
     assert (first.details.resource_key, second.details.resource_key) == ("ann", "bob")
     with pytest.raises(SlotNotAvailable):
-        await desk.prepare(CallState())
+        await desk.prepare(await desk.new_call())
 
 
 async def test_price_change_after_the_read_back_needs_a_new_yes(
@@ -260,7 +260,7 @@ async def test_impossible_bookings_cannot_be_prepared(
 
 
 async def test_saved_number_with_another_name_cannot_book(desk: Desk, call: CallState):
-    await desk.book(CallState())
+    await desk.book(await desk.new_call())
 
     with pytest.raises(IdentityNotVerified):
         await desk.prepare(call, name="Eve Other", starts_at=datetime(2027, 3, 1, 14))
@@ -330,7 +330,7 @@ async def test_group_size_chooses_a_large_enough_resource(
     )
     desk = Desk(database, business_id, owner_engine)
 
-    confirmed = await desk.book(CallState(), fields={"size": 5, "room": "lively"})
+    confirmed = await desk.book(await desk.new_call(), fields={"size": 5, "room": "lively"})
 
     assert confirmed.details.resource_key == "bob"
     [booking] = desk.saved(Booking)
