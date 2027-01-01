@@ -17,6 +17,8 @@ class DatabaseSettings(BaseSettings):
         env_prefix="DB_",
         env_ignore_empty=True,
         extra="ignore",
+        # Otherwise an error about one setting prints the others, including passwords.
+        hide_input_in_errors=True,
     )
 
     host: str = "127.0.0.1"

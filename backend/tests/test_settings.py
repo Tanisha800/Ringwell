@@ -18,6 +18,13 @@ def test_app_password_is_required(monkeypatch: pytest.MonkeyPatch):
         DatabaseSettings(_env_file=None)
 
 
+def test_a_settings_error_does_not_print_other_passwords():
+    with pytest.raises(ValidationError, match="app_password") as error:
+        DatabaseSettings(_env_file=None, owner_password="owner-example")
+
+    assert "owner-example" not in str(error.value)
+
+
 def test_owner_password_is_only_needed_for_owner_connections():
     settings = DatabaseSettings(_env_file=None, app_password="example")
 

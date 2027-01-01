@@ -379,6 +379,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | The test run hung and never finished | Cleanup used `TRUNCATE`, which waited for a lock held by another open test connection | Use `DELETE`, which does not need that lock | A lock wait looks like a hang. Test connections now give up after five seconds |
 | 2026-12-31 | Asking for 02:00 on the day the clocks go forward prepared a booking for 03:00 | That hour does not exist, and Python quietly uses the next one | Check that the local time survives a trip to UTC and back. If not, refuse it and offer other times | Never let a library choose a different time for the caller |
 | 2026-12-31 | The minimum notice could be an hour too short on that day | Hours were added to a local time, which ignores the clock change | Convert the current time to UTC when a request starts | Do time arithmetic in UTC, and use local time only for display and input |
+| 2027-01-01 | A missing `DB_APP_PASSWORD` produced an error that showed the other database passwords | Pydantic includes the values it received in its error messages | Hide input values in settings errors | Marking a value as secret does not protect it before validation finishes. Test error messages too |
 
 ## 10. Testing and evaluation
 
@@ -386,7 +387,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the package is installed
 - `.env.example` contains names but no values
 - git ignores `.env` files but not `.env.example`
-- required database settings cannot be blank, and passwords are hidden when settings are printed
+- required database settings cannot be blank, and passwords are hidden when settings or their errors are printed
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
 - sync saves every business, updates the same rows, and changes nothing when run again
