@@ -50,6 +50,7 @@
 | `backend/tests/test_bookings.py` | Checks confirmation, retries and last-moment conflicts |
 | `backend/tests/test_booking_changes.py` | Checks moves, cancellations, ownership and late changes |
 | `backend/tests/test_daylight_saving.py` | Checks days when the clocks change |
+| `backend/tests/test_concurrency.py` | Checks many callers acting at the same moment |
 | `backend/tests/test_project_setup.py` | Setup and secret-safety tests |
 | `backend/pyproject.toml`, `backend/uv.lock` | Python version, tools and exact package versions |
 | `.env.example` | Names of the settings, with no values |
@@ -305,6 +306,8 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 
 **When two calls want the same slot.** Bookings for one resource take turns using a PostgreSQL advisory lock, so the second caller sees the first booking and is offered other times. If something skips the lock, the exclusion constraint still refuses the row.
 
+Why both? A one-off check on 2026-12-31 ran 17 rounds of 8 simultaneous inserts with the constraint but no lock. Each round saved exactly one row, so the data stayed correct. However, 28 of the 136 attempts ended as deadlocks, which callers would experience as errors. The lock avoids that.
+
 **How identity checks work.** `backend/ringwell/services/customers.py` has two ways in:
 - `verify_customer` finds an existing customer, for example to change a booking. The name and phone number must both match.
 - `get_or_create_customer` is for a new booking. An unknown number is saved as a new customer. A number saved under a different name is refused, and a human will be offered.
@@ -399,6 +402,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - a failed move keeps the original time
 - late changes follow each business's rule
 - slots are correct on days when the clocks change
+- 50 callers confirming one slot together make exactly one booking, and the other 49 are told it is taken
+- 50 callers booking, moving and cancelling at random never cause a double-booking
+- the constraint alone still allows only one booking if the lock is skipped
 - a caller must match both name and phone number, and has three attempts
 - a failed lookup gives the same message whether the name or the number was wrong
 - ten first calls at once from one person save one customer
@@ -415,7 +421,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files, database tables, the availability search, identity checks and booking steps only. Many different callers booking the same slot at once is not tested yet. No receptionist behavior is tested yet.
+These cover project setup, config files, database tables, the availability search, identity checks and booking steps only. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
