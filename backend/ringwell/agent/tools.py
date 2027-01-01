@@ -1,4 +1,6 @@
-"""The tools the LLM can call. Each one checks its arguments, then calls a service.
+"""The tools that look things up, and the parts shared by every tool.
+
+Each tool checks its arguments, then calls a service.
 
 The business, the call and the time come from the server. The LLM cannot choose them.
 """
@@ -24,14 +26,21 @@ from ringwell.services.availability import (
     check_availability,
 )
 from ringwell.services.booking_changes import ExistingBooking, find_bookings
+from ringwell.services.bookings import BookingDetails
 from ringwell.services.call import CallState
 from ringwell.services.context import BusinessContext
 from ringwell.services.customers import verify_customer
 from ringwell.services.errors import (
+    BookingNotFound,
+    ChangeTooLate,
+    ConfirmationExpired,
+    DetailsChanged,
     IdentityNotVerified,
     InvalidDates,
     InvalidPhone,
+    PendingActionNotFound,
     ServiceError,
+    SlotNotAvailable,
     TooManyIdentityAttempts,
 )
 
@@ -50,12 +59,22 @@ NO_SLOTS = {
     NoSlotsReason.FULL: "fully booked",
 }
 
+START_AGAIN = (
+    "Call the tool again with all the details and no confirmation_id. Then read the details back "
+    "and ask again."
+)
+
 # What the LLM should do next, for errors where the message alone is not enough.
 ADVICE = {
     IdentityNotVerified.code: "Do not say which detail was wrong, because you do not know. Ask "
     "the caller to check both their full name and phone number.",
     TooManyIdentityAttempts.code: "Do not try again. Offer to pass the caller to a person.",
     InvalidPhone.code: "Ask for the whole number, including the area code.",
+    BookingNotFound.code: "Use find_booking to get the right booking_id.",
+    ChangeTooLate.code: "Offer to pass the caller to a person.",
+    PendingActionNotFound.code: START_AGAIN,
+    ConfirmationExpired.code: START_AGAIN,
+    DetailsChanged.code: START_AGAIN,
 }
 
 
@@ -68,20 +87,22 @@ class CallSession:
     config: BusinessConfig
     call: CallState = field(default_factory=CallState)
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    # The arguments the caller is being asked to agree to, by confirmation ID.
+    prepared: dict[uuid.UUID, dict[str, Any]] = field(default_factory=dict)
     # An LLM can ask for several tools at once. Running them one at a time means that
     # guesses made together still count towards the limit on identity attempts.
     one_at_a_time: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
-class _Arguments(BaseModel):
+class Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class _NoArguments(_Arguments):
+class _NoArguments(Arguments):
     pass
 
 
-class _AvailabilityArguments(_Arguments):
+class _AvailabilityArguments(Arguments):
     service: str
     first_day: date
     last_day: date | None = None
@@ -89,7 +110,7 @@ class _AvailabilityArguments(_Arguments):
     group_size: int | None = None
 
 
-class _FindBookingArguments(_Arguments):
+class _FindBookingArguments(Arguments):
     name: str
     phone: str
 
@@ -125,14 +146,14 @@ def build_read_tools(session: CallSession) -> list[llm.Tool]:
         required.append("group_size")
 
     return [
-        _build_tool(
+        build_tool(
             session,
             "get_services",
             "List the services, with their prices, lengths and who or what provides them.",
             _NoArguments,
             _get_services,
         ),
-        _build_tool(
+        build_tool(
             session,
             "check_availability",
             "Find the free start times for a service. Times are local to the business. Offer "
@@ -142,7 +163,7 @@ def build_read_tools(session: CallSession) -> list[llm.Tool]:
             availability,
             required,
         ),
-        _build_tool(
+        build_tool(
             session,
             "find_booking",
             "Check who the caller is and find their upcoming bookings. Ask for both details "
@@ -158,7 +179,7 @@ def build_read_tools(session: CallSession) -> list[llm.Tool]:
     ]
 
 
-def _build_tool[Arguments: _Arguments](
+def build_tool[Arguments: Arguments](
     session: CallSession,
     name: str,
     description: str,
@@ -186,7 +207,10 @@ def _build_tool[Arguments: _Arguments](
                 context = await BusinessContext.load(
                     transaction, session.business_id, session.clock()
                 )
-                return await run(session, context, arguments)
+                try:
+                    return await run(session, context, arguments)
+                except SlotNotAvailable as error:
+                    raise llm.ToolError(_explain_lost_slot(context, error)) from error
         except ServiceError as error:
             raise llm.ToolError(f"{error}. {ADVICE.get(error.code, '')}".strip()) from error
 
@@ -203,6 +227,13 @@ def _build_tool[Arguments: _Arguments](
             },
         },
     )
+
+
+def _explain_lost_slot(context: BusinessContext, error: SlotNotAvailable) -> str:
+    """Include the day's other times, so the LLM does not need another request to find them."""
+    if error.day is None:
+        return f"{error}. Use check_availability to find other times."
+    return f"{error}. Offer the caller another time: {describe_day(context, error.day)}"
 
 
 async def _get_services(
@@ -244,11 +275,11 @@ async def _check_availability(
     step = context.config.policies.slot_interval_minutes
     return {
         "how_to_read": f"Start times are every {step} minutes in each range, including both ends",
-        "days": [_describe_day(context, day) for day in days],
+        "days": [describe_day(context, day) for day in days],
     }
 
 
-def _describe_day(context: BusinessContext, day: DayAvailability) -> dict[str, Any]:
+def describe_day(context: BusinessContext, day: DayAvailability) -> dict[str, Any]:
     described: dict[str, Any] = {"date": day.day.isoformat(), "day": say_date(day.day)}
     if day.reason:
         return described | {"no_times_because": NO_SLOTS[day.reason]}
@@ -290,14 +321,19 @@ async def _find_booking(
     bookings = await find_bookings(context, session.call)
     return {
         "caller_verified": True,
-        "upcoming_bookings": [_describe_booking(context, booking) for booking in bookings],
+        "upcoming_bookings": [
+            {"booking_id": str(booking.booking_id)} | describe_booking(context, booking)
+            for booking in bookings
+        ],
     }
 
 
-def _describe_booking(context: BusinessContext, booking: ExistingBooking) -> dict[str, Any]:
+def describe_booking(
+    context: BusinessContext, booking: ExistingBooking | BookingDetails
+) -> dict[str, Any]:
+    """A booking in words, with the business's own labels for its extra details."""
     labels = {item.key: item.label for item in context.config.booking_fields}
     return {
-        "booking_id": str(booking.booking_id),
         "service": booking.service_name,
         "with": booking.resource_name,
         "starts": say_moment(booking.starts_at.astimezone(context.timezone)),

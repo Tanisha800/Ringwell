@@ -2,6 +2,8 @@
 
 from datetime import date, datetime, time
 
+import phonenumbers
+
 from ringwell.config.schema import Price
 
 
@@ -32,3 +34,10 @@ def say_price(price: Price, currency: str) -> str:
             return "free"
         case "on_request":
             return "no set price, a person must quote it"
+
+
+def say_phone(phone: str) -> str:
+    """Write a saved number, such as +13125550123, the way people do in its country."""
+    return phonenumbers.format_number(
+        phonenumbers.parse(phone), phonenumbers.PhoneNumberFormat.NATIONAL
+    )
