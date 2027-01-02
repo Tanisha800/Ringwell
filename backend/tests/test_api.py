@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 
 import jwt
 import pytest
@@ -64,6 +65,12 @@ async def test_only_our_own_pages_can_use_the_api(browser: AsyncClient, origin: 
     for response in (first, listing):
         seen_by = response.headers.get("Access-Control-Allow-Origin")
         assert seen_by == (PAGES if allowed else None)
+
+
+def test_the_web_app_looks_for_the_api_where_it_runs():
+    web_app = Path(__file__).parents[2] / "frontend/lib/api.ts"
+
+    assert f'"http://127.0.0.1:{api.PORT}"' in web_app.read_text()
 
 
 async def test_a_browser_gets_a_short_token_for_one_room(

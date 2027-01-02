@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 
 import { type Business, listBusinesses } from "../lib/api";
-import { startCall } from "../lib/call";
+import { type CallState, startCall } from "../lib/call";
+import { type Line, updateLines } from "../lib/transcript";
+import { CallStatus } from "./call-status";
 import { PrivacyNotice } from "./privacy-notice";
-
-type Stage = "choosing" | "connecting" | "talking";
+import { Transcript } from "./transcript";
 
 const BUTTON =
   "min-h-12 w-full rounded-md px-5 font-semibold focus-visible:outline-2 " +
@@ -15,7 +16,9 @@ const BUTTON =
 export function CallPanel() {
   const [businesses, setBusinesses] = useState<Business[]>();
   const [chosen, setChosen] = useState<Business>();
-  const [stage, setStage] = useState<Stage>("choosing");
+  // Missing when there is no call.
+  const [state, setState] = useState<CallState>();
+  const [lines, setLines] = useState<Line[]>([]);
   const [message, setMessage] = useState<{ text: string; isProblem: boolean }>();
   const call = useRef<{ hangUp: () => void }>(undefined);
 
@@ -33,11 +36,13 @@ export function CallPanel() {
 
   function start(business: Business) {
     setMessage(undefined);
-    setStage("connecting");
+    setLines([]);
+    setState("connecting");
     call.current = startCall(business.slug, {
-      onAnswer: () => setStage("talking"),
+      onState: setState,
+      onLine: (line) => setLines((earlier) => updateLines(earlier, line)),
       onEnd: (problem) => {
-        setStage("choosing");
+        setState(undefined);
         setMessage({ text: problem ?? "The call has ended.", isProblem: problem !== undefined });
       },
     });
@@ -45,7 +50,7 @@ export function CallPanel() {
 
   return (
     <section className="mt-8 rounded-lg border border-line bg-panel p-5 sm:p-7">
-      {stage === "choosing" ? (
+      {state === undefined ? (
         <>
           <fieldset>
             <legend className="text-lg font-semibold">Who do you want to call?</legend>
@@ -87,17 +92,13 @@ export function CallPanel() {
       ) : (
         <>
           <h2 className="text-lg font-semibold">{chosen?.name}</h2>
-          <p role="status" className="mt-2 text-quiet">
-            {stage === "connecting"
-              ? "Connecting. Your browser may ask to use the microphone."
-              : "Connected. Your microphone is on, so just speak."}
-          </p>
+          <CallStatus state={state} />
           <button
             type="button"
             className={`${BUTTON} mt-6 border border-alert text-alert hover:bg-alert/10`}
             onClick={() => call.current?.hangUp()}
           >
-            {stage === "connecting" ? "Cancel" : "Hang up"}
+            {state === "connecting" ? "Cancel" : "Hang up"}
           </button>
         </>
       )}
@@ -109,6 +110,7 @@ export function CallPanel() {
           {message.text}
         </p>
       )}
+      {lines.length > 0 && <Transcript lines={lines} />}
     </section>
   );
 }

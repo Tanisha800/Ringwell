@@ -31,6 +31,10 @@ from ringwell.settings import (
     WebSettings,
 )
 
+# Not the usual 8000, which other projects on the same computer often use. The web app's
+# default address in frontend/lib/api.ts must match.
+PORT = 8010
+
 
 class BusinessChoice(BaseModel):
     """What a visitor may know about a business before calling it."""
@@ -163,7 +167,7 @@ def main() -> int:
         for problem in error.errors(include_input=False):
             print(f"{prefix}{str(problem['loc'][0]).upper()}: {problem['msg']}", file=sys.stderr)
         return 1
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=PORT)
     return 0
 
 

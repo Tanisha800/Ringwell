@@ -1,7 +1,7 @@
 /** Requests to the Ringwell API. */
 
 // Everything named NEXT_PUBLIC_ is readable by anyone, so never put a key in one.
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8010";
 
 export type Business = { slug: string; name: string };
 

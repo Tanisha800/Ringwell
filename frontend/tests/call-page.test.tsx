@@ -173,3 +173,98 @@ test("the page says so when the API cannot be reached", async () => {
 
   expect((await screen.findByRole("alert")).textContent).toMatch(/cannot be reached/);
 });
+
+function transcript() {
+  return [...screen.getByRole("log").children].map((line) =>
+    [...line.children].map((part) => part.textContent).join(": "),
+  );
+}
+
+test("the transcript grows as the assistant speaks", async () => {
+  await talk();
+  let finish = () => {};
+  const waiting = new Promise<void>((resolve) => (finish = resolve));
+  async function* speech() {
+    yield "Hello. ";
+    await waiting;
+    yield "How can I help?";
+  }
+  let reading: Promise<void>;
+  await act(async () => void (reading = room.write("agent-1", "a", speech())));
+  expect(transcript()).toEqual(["Assistant: Hello. "]);
+
+  finish();
+  await act(() => reading);
+  expect(transcript()).toEqual(["Assistant: Hello. How can I help?"]);
+});
+
+test("corrections replace the caller's line and keep its place", async () => {
+  await talk();
+  await act(() => room.write("caller", "b", ["Book a hair"]));
+  await act(() => room.write("agent-1", "c", ["Sure."]));
+  await act(() => room.write("caller", "b", ["Book a haircut."]));
+
+  expect(transcript()).toEqual(["You: Book a haircut.", "Assistant: Sure."]);
+});
+
+test("an old correction that arrives late does not replace a newer one", async () => {
+  await talk();
+  let finish = () => {};
+  const waiting = new Promise<void>((resolve) => (finish = resolve));
+  async function* slow() {
+    await waiting;
+    yield "Monday at two";
+  }
+  const reading = room.write("caller", "b", slow());
+  await act(() => room.write("caller", "b", ["Monday at ten"]));
+  finish();
+  await act(() => reading);
+
+  expect(transcript()).toEqual(["You: Monday at ten"]);
+});
+
+test("what people say is shown as plain text", async () => {
+  await talk();
+  await act(() => room.write("caller", "b", ["<img src=x onerror=alert(1)>"]));
+
+  expect(transcript()).toEqual(["You: <img src=x onerror=alert(1)>"]);
+  expect(document.querySelector("img")).toBeNull();
+});
+
+test("the transcript stays after the call, and the next call starts a new one", async () => {
+  await talk();
+  await act(() => room.write("agent-1", "a", ["Goodbye."]));
+  await userEvent.click(screen.getByRole("button", { name: "Hang up" }));
+  expect(transcript()).toEqual(["Assistant: Goodbye."]);
+
+  await userEvent.click(screen.getByRole("button", START));
+  expect(screen.queryByRole("log")).toBeNull();
+});
+
+test("the page shows what the assistant is doing, but only once it can be heard", async () => {
+  await startCall();
+  await waitFor(() => expect(steps).toContain("publish microphone"));
+  act(() => room.agentIs("speaking"));
+  expect(screen.getByRole("status").textContent).toMatch(/^Connecting/);
+
+  act(() => room.agentSpeaks());
+  expect(screen.getByText(/^Speaking/)).toBeTruthy();
+  act(() => room.agentIs("listening"));
+  expect(screen.getByText(/^Listening/)).toBeTruthy();
+  act(() => room.agentIs("thinking"));
+  expect(screen.getByText(/^Thinking/)).toBeTruthy();
+  act(() => room.agentIs("idle"));
+  expect(screen.getByText(/^Thinking/)).toBeTruthy();
+});
+
+test("a dropped connection is shown until it returns", async () => {
+  await talk();
+  act(() => room.agentIs("speaking"));
+  act(() => room.emit("reconnecting"));
+  expect(screen.getByRole("status").textContent).toMatch(/Reconnecting/);
+  expect(screen.queryByText(/^Speaking/)).toBeNull();
+
+  act(() => room.emit("reconnected"));
+  expect(screen.getByRole("status").textContent).toMatch(/^Connected/);
+  expect(screen.getByText(/^Speaking/)).toBeTruthy();
+});

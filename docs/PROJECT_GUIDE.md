@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. The voice agent works with a microphone: one real call of 2 minutes 41 seconds ended in a booking. A web page can start a call through LiveKit Cloud. A short test call from it connected to the agent and played its greeting, but no conversation has been held that way yet. The dashboard and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. The voice agent works with a microphone: one real call of 2 minutes 41 seconds ended in a booking. A web page can start a call through LiveKit Cloud. In one test call from it, a recorded question got a correct spoken answer, and both appeared in the live transcript. No booking has been made that way yet. The dashboard and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -87,6 +87,9 @@
 | `frontend/app/` | The call page, its icon and its colors |
 | `frontend/components/call-panel.tsx` | Choosing a business, starting a call and hanging up |
 | `frontend/components/privacy-notice.tsx` | The notice shown before the microphone starts |
+| `frontend/components/call-status.tsx` | Shows the connection and what the assistant is doing |
+| `frontend/components/transcript.tsx` | Shows what was said |
+| `frontend/lib/transcript.ts` | Puts LiveKit's pieces of text together into lines |
 | `frontend/lib/api.ts` | Requests to the web API |
 | `frontend/lib/call.ts` | One call in the browser, from opening the microphone to hanging up |
 | `frontend/tests/` | Tests for the call page, with a stand-in for LiveKit |
@@ -426,6 +429,13 @@ To try it with this computer's microphone, see "Talk by voice" in `README.md`. T
 3. The page says "Connected" only once the agent can be heard. If nobody answers within 20 seconds, the call ends with a message.
 4. However the call ends, the microphone is turned off. This includes hanging up, closing the page and the agent leaving.
 
+**What the page shows during a call.** LiveKit sends the transcript and the agent's state to the room, so the backend needed no change.
+- **Call states:** connecting, listening, thinking, speaking and reconnecting. After the call, the page says that it ended, or why it could not connect.
+- **The assistant's lines** appear as the words are spoken. If the caller interrupts, the line stops there.
+- **The caller's lines** are replaced each time the speech service corrects itself. A late, older version is ignored.
+- **The transcript stays** on the page after the call, until the next call starts or the page closes. It is separate from the copy saved in the database.
+- **Screen readers** announce only the connection. Reading out every line would talk over the call.
+
 The notice says that the visitor talks to an AI, that their voice and words go to outside services that may use them for training, that the call is saved, and that they should not share real details.
 
 The page gets the list of businesses from `GET /businesses`, which returns only their names and short names. Browsers let only the address in `WEB_ORIGIN` use the API.
@@ -576,6 +586,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | Tell visitors apart by network address, saved only as a code | Address, or a sign-in | Callers need no account. People who share a network also share the limit |
 | 2027-01-02 | Open the microphone before asking for a call | Before, or after | A visitor who blocks the microphone does not use up one of the limited calls |
 | 2027-01-02 | Let the page call the API directly, from one allowed address | Directly, or through the Next.js server | Through the server, every visitor would share one network address and one limit. The API needs a list of allowed pages |
+| 2027-01-02 | Show the transcript from LiveKit's text streams | Streams, or read it back from our API | It appears as people speak, and nobody needs access to saved calls. It can differ slightly from the saved copy |
 | 2027-01-02 | Say "Connected" only when the agent can be heard | Then, or on joining the room | A visitor is never told to speak to an empty room |
 | 2027-01-01 | Write out the next 14 dates with their weekdays | List them, or let the LLM work them out | LLMs can match weekdays to dates wrongly. It makes the instructions slightly longer |
 
@@ -598,6 +609,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | LiveKit refused every token and the voice agent | The secret in `.env` was a row of dots, copied from the hidden version on LiveKit's page | Add the real secret, and stop at startup with a clear message if dots are used | A setting that is present can still be wrong. Automated tests use made-up keys and could not find this |
 | 2027-01-02 | In a live check, a refused caller stayed connected to an empty room | For its first few seconds, LiveKit says a new room is not found, and its `delete_room` helper ignores that answer | Keep trying until the room is closed. In a second live check the caller was disconnected after about two seconds | Try the real service before calling something done. The scripted test had passed |
 | 2027-01-02 | One test failed once while cleaning up, and passed when run again | Tests ended without waiting for background saves, so a slow one could be cut off while holding a lock | Wait for the saves at the end of each test | Do not just run a failing test again. Slowing the saves down made the failure easy to repeat |
+| 2027-01-02 | The call page said "Ringwell cannot be reached right now" | Another project was using port 8000, so Ringwell's API could not start and the page reached the other program | Move Ringwell's API to port 8010 | Avoid the most common ports, and check which program is really answering |
 | 2027-01-02 | In a real browser check, the first call stayed on "Connecting" and never reached the API | Unknown. It stopped at or before opening the browser's fake microphone | Open. The next attempt worked, and so did 12 repeats with a stand-in API. The visitor can press Cancel | Write down what cannot be explained yet |
 
 ## 10. Testing and evaluation
@@ -642,6 +654,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the notice comes first, and the microphone stays off until the visitor agrees
 - the microphone turns off however a call ends
 - a blocked microphone, a refused call and an agent that never answers each get a clear message
+- the transcript grows as people speak, corrections replace the right line, and its text can never run as code
+- the page shows what the assistant is doing, and says when the connection drops
 - each call limit works, also for requests at the same moment
 - a pass works once, and the line is free again after the call
 - a refused caller's room is closed, even if LiveKit does not find it at first
@@ -723,7 +737,8 @@ The call page has its own tests. Run `pnpm test` from `frontend/`.
 - The agent waits up to one second of silence before replying. This comes from the documentation, not from real calls, and will be tuned later.
 - If listening or speaking keeps failing, LiveKit ends the call without an explanation.
 - Someone who uses a token again within seconds of hanging up can stay in an empty room. No agent joins, so no speech or LLM is used, but it can use up LiveKit's free connection minutes.
-- No conversation has been held through LiveKit Cloud yet. The live checks only listened to the greeting.
+- Only one question and answer has been held through LiveKit Cloud, with a recorded voice. Booking that way is not tried yet.
+- In that call, the assistant took almost 6 seconds to start answering. This is one turn, not a measurement. Delays will be recorded for every turn later.
 - The API runs only on the same computer for now. Behind a hosting service, every visitor could look like one address until that is set up.
 - Someone with many network addresses can use up the day's calls for everyone.
 - The LLM still judges whether the caller's reply means yes.

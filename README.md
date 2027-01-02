@@ -86,7 +86,7 @@ You also need [Node.js](https://nodejs.org) 24.15 or newer and [pnpm](https://pn
    uv run python -m ringwell.voice start
    ```
 
-3. In a second terminal, start the API on `http://127.0.0.1:8000`:
+3. In a second terminal, start the API on `http://127.0.0.1:8010`:
 
    ```bash
    uv run python -m ringwell.api
@@ -102,7 +102,7 @@ You also need [Node.js](https://nodejs.org) 24.15 or newer and [pnpm](https://pn
    pnpm dev
    ```
 
-5. Open `http://localhost:3000`. Use this exact address, because the API refuses other pages.
+5. Open `http://localhost:3000`. Use this exact address, because the API refuses other pages. The transcript appears as you talk.
 
 Each visitor can make 5 calls an hour and the demo allows 30 a day. The `CALL_` settings in `.env` change these limits.
 
