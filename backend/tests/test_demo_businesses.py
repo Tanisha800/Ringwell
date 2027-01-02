@@ -10,6 +10,7 @@ from ringwell.config import BusinessConfig, load_config, load_configs
 
 PACKAGE = Path(ringwell.__file__).parent
 BUSINESSES = PACKAGE.parents[1] / "businesses"
+WEB_APP = PACKAGE.parents[1] / "frontend"
 CONFIG_FILES = sorted(BUSINESSES.glob("*.y*ml"))
 
 
@@ -77,5 +78,15 @@ def test_code_does_not_mention_any_business(configs: dict[str, BusinessConfig]):
             and isinstance(node.value, str)
             and node.value.casefold() in exact_values
         ]
+
+    web = [
+        path
+        for folder in ("app", "components", "lib")
+        for path in (WEB_APP / folder).rglob("*.ts*")
+    ]
+    assert web, "The web app's code was not found"
+    for path in web:
+        source = path.read_text().casefold()
+        found += [f"{path.name}: {name}" for name in names if name in source]
 
     assert not found

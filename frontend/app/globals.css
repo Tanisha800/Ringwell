@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-page: var(--page);
+  --color-panel: var(--panel);
+  --color-ink: var(--ink);
+  --color-quiet: var(--quiet);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-alert: var(--alert);
+}
+
+:root {
+  color-scheme: light dark;
+  --page: #edf1f5;
+  --panel: #ffffff;
+  --ink: #152231;
+  --quiet: #4d5d6e;
+  --line: #c3ced9;
+  --accent: #17457a;
+  --on-accent: #ffffff;
+  --alert: #a3271f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0f1822;
+    --panel: #182431;
+    --ink: #e8eef4;
+    --quiet: #a5b4c3;
+    --line: #36475a;
+    --accent: #9cc4f0;
+    --on-accent: #0f1822;
+    --alert: #ff9d94;
+  }
+}

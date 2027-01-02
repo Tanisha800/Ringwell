@@ -15,11 +15,12 @@ from desk import Desk
 from factories import CONFIG
 from ringwell import api
 from ringwell.db.models import CallPass
-from ringwell.settings import AGENT_NAME, CallLimits, LiveKitSettings
+from ringwell.settings import AGENT_NAME, CallLimits, LiveKitSettings, WebSettings
 
 KEY = "live-key-example"
 SECRET = "live-secret-example-that-is-long-enough"
 SLUG = CONFIG["business"]["slug"]
+PAGES = "https://pages.example.test"
 
 
 @pytest.fixture
@@ -28,7 +29,8 @@ def app(desk: Desk) -> FastAPI:
         _env_file=None, url="wss://example.test", api_key=KEY, api_secret=SECRET
     )
     limits = CallLimits(_env_file=None, max_per_visitor_per_hour=2)
-    return api.create_app(desk.database, settings, limits, clock=lambda: desk.now)
+    web = WebSettings(_env_file=None, origin=PAGES)
+    return api.create_app(desk.database, settings, limits, web, clock=lambda: desk.now)
 
 
 @pytest.fixture
@@ -40,6 +42,28 @@ async def browser(app: FastAPI) -> AsyncIterator[AsyncClient]:
 def browse(app: FastAPI, address: str = "203.0.113.5") -> AsyncClient:
     transport = ASGITransport(app=app, client=(address, 1234), raise_app_exceptions=False)
     return AsyncClient(transport=transport, base_url="http://test")
+
+
+async def test_a_visitor_sees_only_the_names_of_businesses(browser: AsyncClient):
+    response = await browser.get("/businesses")
+
+    assert response.status_code == 200
+    assert response.json() == [{"slug": SLUG, "name": CONFIG["business"]["name"]}]
+
+
+@pytest.mark.parametrize(("origin", "allowed"), [(PAGES, True), ("https://other.test", False)])
+async def test_only_our_own_pages_can_use_the_api(browser: AsyncClient, origin: str, allowed: bool):
+    asking = {"Origin": origin, "Access-Control-Request-Method": "POST"}
+    # Browsers ask this first, because the request holds JSON.
+    first = await browser.options(
+        "/calls", headers=asking | {"Access-Control-Request-Headers": "content-type"}
+    )
+    listing = await browser.get("/businesses", headers={"Origin": origin})
+
+    assert (first.status_code == 200) == allowed
+    for response in (first, listing):
+        seen_by = response.headers.get("Access-Control-Allow-Origin")
+        assert seen_by == (PAGES if allowed else None)
 
 
 async def test_a_browser_gets_a_short_token_for_one_room(
@@ -136,6 +160,8 @@ async def test_addresses_are_not_saved_and_one_ipv6_network_is_one_visitor(
         ("LIVEKIT_API_KEY", ""),
         ("LIVEKIT_API_SECRET", ""),
         ("LIVEKIT_API_SECRET", "\u2022" * 32),
+        ("WEB_ORIGIN", "*"),
+        ("WEB_ORIGIN", "https://pages.example.test/"),
     ],
 )
 def test_a_missing_setting_stops_the_start(

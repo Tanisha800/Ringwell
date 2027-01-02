@@ -150,6 +150,17 @@ class CallLimits(BaseSettings):
     max_per_day: PositiveInt = 30
 
 
+class WebSettings(BaseSettings):
+    """Where the web pages are served from. Browsers refuse other sites the API's answers."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE, env_prefix="WEB_", env_ignore_empty=True, extra="ignore"
+    )
+
+    # Exactly as browsers send it, so without a path or a slash at the end.
+    origin: str = Field("http://localhost:3000", pattern=r"^https?://[^/\s*]+$")
+
+
 def require_key(name: str, key: SecretStr | None) -> str:
     if key is None:
         raise ValueError(f"{name} is not set")

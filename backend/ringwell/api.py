@@ -15,6 +15,7 @@ from datetime import datetime
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from livekit import api as livekit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -22,7 +23,20 @@ from ringwell.db.session import Database
 from ringwell.services.call_limits import TIME_TO_JOIN, issue_pass
 from ringwell.services.context import BusinessContext, read_clock
 from ringwell.services.errors import BusinessNotFound, TooManyCalls
-from ringwell.settings import AGENT_NAME, CallLimits, DatabaseSettings, LiveKitSettings
+from ringwell.settings import (
+    AGENT_NAME,
+    CallLimits,
+    DatabaseSettings,
+    LiveKitSettings,
+    WebSettings,
+)
+
+
+class BusinessChoice(BaseModel):
+    """What a visitor may know about a business before calling it."""
+
+    slug: str
+    name: str
 
 
 class CallRequest(BaseModel):
@@ -44,6 +58,7 @@ def create_app(
     database: Database,
     settings: LiveKitSettings,
     limits: CallLimits,
+    web: WebSettings,
     clock: Callable[[], datetime] = read_clock,
 ) -> FastAPI:
     @asynccontextmanager
@@ -52,6 +67,21 @@ def create_app(
         await database.close()
 
     app = FastAPI(title="Ringwell", lifespan=lifespan)
+    # Without this, browsers would not let our own pages, on another address, use the API.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[web.origin],
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+
+    @app.get("/businesses")
+    async def list_businesses() -> list[BusinessChoice]:
+        """The businesses a visitor can call."""
+        return [
+            BusinessChoice(slug=item.slug, name=item.name)
+            for item in await database.list_businesses()
+        ]
 
     @app.post("/calls", status_code=201)
     async def start_call(body: CallRequest, request: Request) -> CallResponse:
@@ -123,9 +153,13 @@ def _create_token(settings: LiveKitSettings, business_id: uuid.UUID, pass_id: uu
 
 def main() -> int:
     try:
-        app = create_app(Database(DatabaseSettings()), LiveKitSettings(), CallLimits())
+        app = create_app(
+            Database(DatabaseSettings()), LiveKitSettings(), CallLimits(), WebSettings()
+        )
     except ValidationError as error:  # A missing or invalid setting. Values are not shown.
-        prefix = {"LiveKitSettings": "LIVEKIT_", "CallLimits": "CALL_"}.get(error.title, "DB_")
+        prefix = {"LiveKitSettings": "LIVEKIT_", "CallLimits": "CALL_", "WebSettings": "WEB_"}.get(
+            error.title, "DB_"
+        )
         for problem in error.errors(include_input=False):
             print(f"{prefix}{str(problem['loc'][0]).upper()}: {problem['msg']}", file=sys.stderr)
         return 1
