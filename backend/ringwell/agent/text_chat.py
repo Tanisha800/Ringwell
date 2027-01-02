@@ -12,17 +12,10 @@ from livekit.agents import AgentSession, llm
 from ringwell.agent.call_session import CallSession, read_clock
 from ringwell.agent.prompt import build_greeting
 from ringwell.agent.receptionist import MAX_TOOL_STEPS, Receptionist
+from ringwell.agent.wording import APOLOGY, GOODBYE, MAX_FAILURES_IN_A_ROW
 from ringwell.db.session import Database
 
 logger = logging.getLogger(__name__)
-
-# It does not say that nothing happened, because a booking may have been saved just before the
-# reply failed. Repeating a "yes" is safe, because the same confirmation never books twice.
-APOLOGY = "Sorry, I had a problem just then. Could you say that again?"
-GOODBYE = "Sorry, I'm having technical problems and have to end this chat. Please try again later."
-
-# LiveKit closes a conversation after more failures than this, without telling the caller.
-MAX_FAILURES_IN_A_ROW = 3
 
 
 class TextChat:

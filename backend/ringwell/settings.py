@@ -72,3 +72,41 @@ class LLMSettings(BaseSettings):
     # These keep the names used in the providers' own documentation.
     google_api_key: SecretStr | None = Field(default=None, validation_alias="GOOGLE_API_KEY")
     groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")
+
+
+class VoiceSettings(BaseSettings):
+    """Live audio and speech. Only the voice agent needs these."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_prefix="VOICE_",
+        env_ignore_empty=True,
+        extra="ignore",
+        populate_by_name=True,
+        hide_input_in_errors=True,
+    )
+
+    # Chosen for a whole deployment. A caller or web page can never choose it.
+    speech_provider: Literal["assemblyai", "livekit"] = Field(
+        default="assemblyai", validation_alias="SPEECH_PROVIDER"
+    )
+    assemblyai_api_key: SecretStr | None = Field(
+        default=None, validation_alias="ASSEMBLYAI_API_KEY"
+    )
+
+    # Talking through this computer's microphone needs none of these three, unless LiveKit is
+    # also the speech provider.
+    livekit_url: str | None = Field(default=None, validation_alias="LIVEKIT_URL")
+    livekit_api_key: SecretStr | None = Field(default=None, validation_alias="LIVEKIT_API_KEY")
+    livekit_api_secret: SecretStr | None = Field(
+        default=None, validation_alias="LIVEKIT_API_SECRET"
+    )
+
+    # The short name of the business to talk to through the microphone.
+    console_business: str | None = None
+
+
+def require_key(name: str, key: SecretStr | None) -> str:
+    if key is None:
+        raise ValueError(f"{name} is not set")
+    return key.get_secret_value()

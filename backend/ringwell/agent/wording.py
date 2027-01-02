@@ -7,6 +7,14 @@ import phonenumbers
 
 from ringwell.config.schema import Price
 
+# It does not say that nothing happened, because a booking may have been saved just before the
+# reply failed. Repeating a "yes" is safe, because the same confirmation never books twice.
+APOLOGY = "Sorry, I had a problem just then. Could you say that again?"
+GOODBYE = "Sorry, I'm having technical problems and have to stop here. Please try again later."
+
+# LiveKit closes a conversation after more failures than this, without telling the caller.
+MAX_FAILURES_IN_A_ROW = 3
+
 
 def say_date(day: date) -> str:
     return f"{day:%A}, {day:%B} {day.day}, {day.year}"

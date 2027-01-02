@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. Voice, the web pages and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. The voice agent is built and passes its tests with scripted speech, but no real call has been recorded here yet. The web pages and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -26,6 +26,9 @@
 | `backend/ringwell/agent/write_tools.py` | The tools that book, move and cancel |
 | `backend/ringwell/agent/read_back.py` | Writes the sentences a caller must agree to before a change |
 | `backend/ringwell/chat.py` | Text chat in the terminal |
+| `backend/ringwell/voice.py` | Starts the voice agent, and handles each call from start to end |
+| `backend/ringwell/agent/voice_call.py` | Settings for a spoken conversation, and what to say when the LLM fails |
+| `backend/ringwell/speech.py` | Creates the speech services. The only file with speech provider code |
 | `backend/ringwell/agent/receptionist.py` | The agent, with its instructions and seven tools |
 | `backend/ringwell/agent/text_chat.py` | Runs one text conversation |
 | `backend/ringwell/agent/call_session.py` | One call from start to end, and what the tools share during it |
@@ -61,6 +64,8 @@
 | `backend/tests/test_human_tool.py` | Checks callback requests and the emergency stop |
 | `backend/tests/test_call_log.py` | Checks what is saved about each call |
 | `backend/tests/test_text_chat.py` | Runs whole conversations for all three businesses with a scripted model |
+| `backend/tests/test_voice.py` | Runs spoken conversations, and checks the speech providers and clean endings |
+| `backend/tests/fake_speech.py` | Scripted listening and speaking for tests |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
@@ -80,7 +85,7 @@
 
 ## 2. Architecture
 
-*Partly planned. The YAML files, PostgreSQL, the service layer, the LLM and the agent exist. Text chat runs in a terminal and uses them directly. The web app, FastAPI backend, LiveKit Cloud, voice agent and Deepgram are planned.*
+*Partly planned. The YAML files, PostgreSQL, the service layer, the LLM, the agent and the voice agent exist. Text chat and a microphone test run in a terminal. The web app and FastAPI backend are planned. The voice agent can join LiveKit Cloud rooms, but nothing creates them yet.*
 
 ```mermaid
 flowchart TD
@@ -89,7 +94,7 @@ flowchart TD
     Web -->|"token, text chat, dashboard"| API["FastAPI backend"]
     Web <-->|"live audio"| LK["LiveKit Cloud"]
     LK <--> Voice["Voice agent"]
-    Voice <--> DG["Deepgram speech services"]
+    Voice <--> SP["AssemblyAI speech services"]
     Voice --> LLM["Gemini or Groq LLM"]
     API --> LLM
     Voice --> Services["Shared service layer"]
@@ -104,7 +109,7 @@ flowchart TD
 | FastAPI backend | Session tokens, text chat, dashboard data |
 | LiveKit Cloud | Carries live audio between browser and agent |
 | Voice agent | Runs the conversation and calls tools |
-| Deepgram | Turns speech into text and text into speech |
+| AssemblyAI | Turns speech into text and text into speech. LiveKit Inference is the backup |
 | LLM | Understands the caller and chooses tools |
 | Service layer | All booking rules, shared by every channel |
 | PostgreSQL | Stores data and enforces the most important rules |
@@ -112,7 +117,7 @@ flowchart TD
 
 ## 3. One booking call, step by step
 
-*These steps work in text chat. The same steps by voice are planned.*
+*These steps work in text chat. By voice, they have only been tested with scripted speech. Until the call page exists, a voice call starts in `take_call` in `backend/ringwell/voice.py` instead of `TextChat.open`.*
 
 1. The caller picks a business. `TextChat.open` in `backend/ringwell/agent/text_chat.py` starts a call tied to that business.
 2. The agent greets the caller and says it is an AI assistant and that the call is transcribed. `build_greeting` in `backend/ringwell/agent/prompt.py` writes this.
@@ -142,15 +147,16 @@ flowchart TD
 | tzdata | Gives every computer the same timezone list | The operating system's own list | Needs occasional updates |
 | SQLAlchemy and Alembic | Mature database access and migrations | Raw SQL | Some PostgreSQL features still need hand-written SQL |
 | phonenumbers | Reads phone numbers in many formats and countries | Our own pattern | One extra package |
-| LiveKit Agents | Runs the conversation and its tools, and will handle live audio, turns and interruptions. Only its LLM part is used so far | Pipecat, custom WebRTC | Ties the agent to one framework, and adds many packages |
+| LiveKit Agents | Runs the conversation and its tools, and handles live audio, turns and interruptions | Pipecat, custom WebRTC | Ties the agent to one framework, and adds many packages |
 | Gemini 3.5 Flash-Lite by default, Groq optional | Highest reported free daily quota of the options checked | Larger Flash models | A smaller model may follow instructions less reliably |
+| AssemblyAI | One provider for both speech directions, an official LiveKit plugin, and $50 of free credit with no card | Deepgram, separate providers | One outage affects listening and speaking. Free accounts cannot opt out of model training |
+| LiveKit Inference, with Cartesia models | A backup from a different company, using the LiveKit keys | A second direct account | The free plan stops at $2.50 a month |
 | Ruff | Checks and formats code with one fast tool | Flake8 with Black | Does not check types |
 
 **Chosen but not installed yet**
 
 | Choice | Why | Alternatives | Trade-off |
 |---|---|---|---|
-| Deepgram | One provider for both speech directions, and free starting credit | Separate providers | One outage affects listening and speaking |
 | FastAPI | Works well with Pydantic and async Python | Django, Flask | Fewer built-in features, such as an admin site |
 | Next.js, TypeScript, Tailwind | One app for the call page and dashboard | Plain React with Vite | More framework than a small site needs |
 
@@ -214,7 +220,7 @@ A resource with no rows in `working_hours` follows the business hours. Holidays,
 
 Pending actions, callback requests, turns and tool calls all point to a saved call.
 
-**Planned:** the delays of each turn will be added to `transcript_turns`.
+**Planned:** the delays of each turn will be added to `transcript_turns`. The speech provider and model names will be saved with every call, for the admin only.
 
 ### The rule that prevents double-booking
 
@@ -396,6 +402,36 @@ uv run python -m ringwell.chat juniper-salon
 
 The planned evaluation will use the same class.
 
+**How voice works.** LiveKit gives the voice agent one job for each call. `take_call` in `backend/ringwell/voice.py` finds the business, starts the call, creates the speech services and runs the same `Receptionist` as text chat.
+- **The business comes from our server.** It is in the job's metadata, which only a holder of the LiveKit API secret can write. The caller cannot choose it.
+- **Taking turns:** the speech-to-text service decides when the caller has finished. A small local voice detector notices when they interrupt.
+- **No silence after a failure:** if the LLM fails, the agent apologizes. After three failures in a row, it says goodbye and ends the call.
+- **No watching or recording:** LiveKit lets others in a room control the agent's session by default, and its dashboard can turn on recording. Both are off in code.
+- **A clean ending:** when a call ends, fails or the caller leaves, the conversation, both speech connections and the database are closed, and the outcome is saved. If one step fails, the others still run.
+
+To try it with this computer's microphone, see "Talk by voice" in `README.md`. This needs no LiveKit account.
+
+**How the speech provider is chosen.** `create_speech` in `backend/ringwell/speech.py` reads `SPEECH_PROVIDER` from `.env`. It is a deployment setting. Callers never see it, and no web page or request can change it.
+
+| `SPEECH_PROVIDER` | Keys needed | Listening | Speaking |
+|---|---|---|---|
+| `assemblyai` (default) | `ASSEMBLYAI_API_KEY` | `assemblyai-stt-3-7-realtime-agent` | `assemblyai-tts-1-1` |
+| `livekit` (backup) | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | `cartesia/ink-2` | `cartesia/sonic-3.5` |
+
+- **Switching is manual.** Change the setting and restart the voice agent. There is no automatic failover, and LiveKit's own fallback for speaking is turned off.
+- **Mistakes stop the start.** An unknown provider or a missing key gives a clear error that never shows a key.
+
+Prices and limits, checked on 2027-01-02:
+
+| | AssemblyAI | LiveKit Inference with Cartesia |
+|---|---|---|
+| Listening | $0.45 an hour while the connection is open, even in silence | $0.009 a minute |
+| Speaking | $15 per million characters | $50 per million characters |
+| Free use | $50 of credit, no card needed | $2.50 a month, then new requests fail |
+| Free limit | 5 new listening and 5 new speaking sessions a minute, counted separately | 5 open connections for each model |
+
+A call normally opens one session of each kind, so a free AssemblyAI account can start about five calls a minute. A speaking session closes after two minutes without use, so a long silence can use another. The automated tests use scripted speech and open none.
+
 **What is saved about a call.** `CallSession.start` saves the call, `follow` listens to the conversation, and `end` saves the outcome.
 - Turns and tool calls share one count, so together they show the exact order of events.
 - Refused tool calls are saved with the reason the LLM was given. For an unexpected error, only its type is saved.
@@ -434,7 +470,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2026-12-31 | Make resource type free text | Free text, or a fixed list | A fixed list would need a code change for a new kind of business |
 | 2026-12-31 | Prepare, then confirm, every change | Two-step action, or prompt instruction only | Code can enforce the step order, while a prompt cannot |
 | 2026-12-31 | Add row-level security | Query filters only, or filters plus database rules | A missed filter should not expose another business's data |
-| 2026-12-31 | Use Deepgram Flux to detect the end of a turn | Flux, or LiveKit's turn detector | LiveKit's fallback model runs locally and uses about 310-340 MB of memory |
+| 2026-12-31 | Use Deepgram Flux to detect the end of a turn. *Replaced on 2027-01-02* | Flux, or LiveKit's turn detector | LiveKit's fallback model runs locally and uses about 310-340 MB of memory |
 | 2026-12-31 | Allow LiveKit's small voice-activity detector locally | Allow it, or find a cloud-only method | Interruption handling needs it, and it is not a speech-to-text or language model |
 | 2026-12-31 | Stay on free tiers and spread evaluation over days | Free and slower, or paid and faster | The project must not need payment |
 | 2026-12-31 | Refuse late changes and offer a human by default | Refuse, or allow | Safer default. Each business can change it in config |
@@ -487,6 +523,10 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | Allow 8 tool steps in one turn | 8, or LiveKit's default of 3 | After 3, LiveKit stops and says nothing |
 | 2027-01-02 | List businesses through one database function | A function, or a looser security rule | It shows three public columns and nothing else |
 | 2027-01-02 | Write the read-back in code | Code, or ask the LLM to include everything | The caller always hears every detail. The wording is less natural, and longer than the agent's other replies |
+| 2027-01-02 | Use AssemblyAI instead of Deepgram for listening, speaking and detecting the end of a turn | AssemblyAI, or wait for Deepgram | Deepgram sign-up was failing, so there was no key to build with. AssemblyAI covers both directions and has an official LiveKit plugin |
+| 2027-01-02 | Use Cartesia models for the LiveKit backup | Cartesia, or AssemblyAI's models through LiveKit | The same models would not help if AssemblyAI were down. The voice and accuracy will differ between providers |
+| 2027-01-02 | Switch speech provider by hand | By hand, or automatic failover | Failover could use up the small backup credit unnoticed, and mix providers in the evaluation results. Someone must act during an outage |
+| 2027-01-02 | Turn off early replies in voice calls | Off, or LiveKit's default of guessing before the caller finishes | Guesses use extra LLM requests, which are limited, and could use up a read-back. Replies may start slightly later |
 | 2027-01-01 | Write out the next 14 dates with their weekdays | List them, or let the LLM work them out | LLMs can match weekdays to dates wrongly. It makes the instructions slightly longer |
 
 ## 9. Problems log
@@ -504,6 +544,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | In tests, a caller could be asked to repeat themselves just as the chat was closing | LiveKit closes a conversation shortly after its fourth failure in a row | Count failures in `TextChat`, and say goodbye after three | Decide when to stop in our own code, before a library does it silently |
 | 2027-01-02 | In manual checks, Gemini left the price, and sometimes other details, out of the read-back | The LLM wrote it in its own words | Write it in code and say it without asking the LLM | If something must always be said, do not leave it to an instruction |
 | 2027-01-02 | The read-back of a saved booking listed the extra details in a different order from the config | PostgreSQL's `jsonb` type does not keep the order of keys | Take the order from the config | A new test that compared the whole sentence found this. Checking for single words would have missed it |
+| 2027-01-02 | Someone in the same LiveKit room could have read the conversation and sent the agent messages | LiveKit's `session_host` option is on by default, which a log message in a test showed | Turn it off, with a test | Read the logs of passing tests, and check a library's defaults before making anything public |
 
 ## 10. Testing and evaluation
 
@@ -535,6 +576,12 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - for each demo business, a caller can book, be asked for a missing detail, cancel, and be stopped after an emergency
 - the same person can book with all three businesses, and each one sees only its own booking
 - the chat always replies, even when the model fails
+- a caller can book by voice, and hears the same read-back as in text
+- a failed model gets a spoken apology, and the call ends after three failures in a row
+- the business comes from the job, and a job without one is refused
+- AssemblyAI is the default speech provider, and the setting switches to the backup
+- an unknown provider or missing key stops the start, and no key is printed
+- both speech connections close when a call ends or cannot start
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
 - sync saves every business, updates the same rows, and changes nothing when run again
@@ -569,7 +616,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These use a scripted model, never a real one, so they do not show whether a real model follows the instructions. The evaluation will measure that. No receptionist behavior is tested yet.
+These use a scripted model and scripted speech, never real ones, so they do not show whether a real model follows the instructions. The evaluation will measure that. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
@@ -591,9 +638,14 @@ These use a scripted model, never a real one, so they do not show whether a real
 - Database errors in the server's log do not include names, phone numbers or what was said.
 - Local PostgreSQL accepts connections only from the same computer.
 
-**Planned:** an admin login, call limits and automatic deletion of demo data.
+- Speech and LiveKit keys are read only by the backend, hidden when settings are printed, and never included in startup errors.
 
-**Privacy:** use fake customer data only. Transcripts and tool calls contain names, phone numbers and addresses, and are kept until automatic deletion is built. Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
+**Planned:**
+- An admin login and automatic deletion of demo data.
+- A token endpoint with call limits. The browser will get only the LiveKit URL and a short-lived token for one room, never an API key.
+- A notice before the microphone starts. It will say that audio goes to a third-party speech service and may be used for training, and ask visitors not to share real details.
+
+**Privacy:** use fake customer data only. Transcripts and tool calls contain names, phone numbers and addresses, and are kept until automatic deletion is built. AssemblyAI's free accounts cannot opt out of model training, and Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
 
 **Known limits of the design**
 - A name and phone number are weak proof of identity. The limit of three attempts applies to one call, so a new call starts again.
@@ -603,6 +655,8 @@ These use a scripted model, never a real one, so they do not show whether a real
 - The instructions use about 1,100 tokens and are sent with every request. Groq's free limit is 8,000 tokens a minute. A quick manual check on 2027-01-01 reached it in the third short conversation.
 - In two manual checks, the Groq model asked for the party size again after the caller had already said it. Gemini did not in its one check. How often this happens is not measured yet.
 - The read-back is complete but long, and could feel slow by voice. What should happen when a caller interrupts it is not decided yet.
+- The agent waits up to one second of silence before replying. This comes from the documentation, not from real calls, and will be tuned later.
+- If listening or speaking keeps failing, LiveKit ends the call without an explanation.
 - The LLM still judges whether the caller's reply means yes.
 - Free LLM quotas limit how quickly the evaluation can run.
 - Free hosting sleeps when idle, so the first call may be slow.

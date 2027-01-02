@@ -5,7 +5,7 @@ description = "Configurable voice AI receptionist for appointment-based business
 requires-python = "==3.13.*"
 dependencies = [
     "alembic>=1.20.1",
-    "livekit-agents[google,groq]>=1.9.7",
+    "livekit-agents[assemblyai,google,groq]>=1.9.8",
     "phonenumbers>=9.0.46",
     "psycopg[binary]>=3.3.11",
     "pydantic>=2.14.4",

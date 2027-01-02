@@ -692,6 +692,9 @@ wheels = [
 ]
 
 [package.optional-dependencies]
+assemblyai = [
+    { name = "livekit-plugins-assemblyai" },
+]
 codecs = [
     { name = "numpy" },
 ]
@@ -748,6 +751,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/c1/01/e003e0fddfec9af987651647efea305309316169c7764c4809c211ab69b2/livekit_local_inference-0.3.2-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ca83842ab20c47a014d171131856927c9a87b2172da8eeb24809cbb3d3400896", size = 94277157, upload-time = "2026-11-17T06:49:52.25Z" },
     { url = "https://files.pythonhosted.org/packages/34/13/2703eee3692371cc0e24e1f0708a0b08be0b1459ff8a22b161e67d4b3384/livekit_local_inference-0.3.2-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:10ff4dc799f41c635824c1bf5779d618c2f8c2e3617eebcd6c47df896c90c777", size = 94343022, upload-time = "2026-11-17T06:50:01.038Z" },
     { url = "https://files.pythonhosted.org/packages/19/c9/c1833a46656399a58aae28d974371b3fb549e54feec093be583a4d669555/livekit_local_inference-0.3.2-cp313-cp313-win_amd64.whl", hash = "sha256:6aa2dff9a2e738fdedb963d77987f4e41ceb6cd32dedfc385bd29638f5d6aeac", size = 94533601, upload-time = "2026-11-17T06:50:08.8Z" },
+]
+
+[[package]]
+name = "livekit-plugins-assemblyai"
+version = "1.9.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "livekit-agents" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4d/9d/1faed17d402638e2f7bdfecfdf285f802e0d13573cfdfdefe1026260a7ff/livekit_plugins_assemblyai-1.9.8.tar.gz", hash = "sha256:d917298461bbb8f7c65498f93e12980fad10a2dbda37269684ff104c0c0a59f6", size = 33204, upload-time = "2026-12-31T19:39:09.441Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0b/2c/01ceedfe9bb8bc01affe205b80bc92bac492b8c69b4c868b36edddc76ff1/livekit_plugins_assemblyai-1.9.8-py3-none-any.whl", hash = "sha256:4e14368a6372f20dbf1e1efe55952b6d58ac28dbdc3546685f20ebb20366b9ee", size = 34297, upload-time = "2026-12-31T19:39:08.312Z" },
 ]
 
 [[package]]
@@ -1462,7 +1477,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
-    { name = "livekit-agents", extra = ["google", "groq"] },
+    { name = "livekit-agents", extra = ["assemblyai", "google", "groq"] },
     { name = "phonenumbers" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
@@ -1482,7 +1497,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
-    { name = "livekit-agents", extras = ["google", "groq"], specifier = ">=1.9.7" },
+    { name = "livekit-agents", extras = ["assemblyai", "google", "groq"], specifier = ">=1.9.8" },
     { name = "phonenumbers", specifier = ">=9.0.46" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.11" },
     { name = "pydantic", specifier = ">=2.14.4" },

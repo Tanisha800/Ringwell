@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** You can book, move and cancel by text with three demo businesses, in a terminal. Voice and the web pages are not built yet.
+**Status: early development.** You can book, move and cancel by text with three demo businesses, in a terminal. The voice agent is built but has only been tested with scripted speech. The web pages are not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
@@ -58,6 +58,24 @@ uv run python -m ringwell.chat juniper-salon
 ```
 
 The other demo businesses are `copper-fig` and `ninefold-repair`. Type `quit` to stop. Chats and bookings are saved in the local database. Use made-up details only, because Google uses free-tier messages to improve its products.
+
+## Talk by voice
+
+This uses your computer's microphone and needs no LiveKit account. Wear headphones so the agent does not hear itself.
+
+1. Create a free [AssemblyAI](https://www.assemblyai.com) account and put its key in `.env` as `ASSEMBLYAI_API_KEY`. You also need the language model key from above.
+2. In `.env`, set `VOICE_CONSOLE_BUSINESS=juniper-salon`, or another business.
+3. From `backend/`, run:
+
+   ```bash
+   uv run python -m ringwell.voice console
+   ```
+
+4. Press Ctrl-C to hang up. Listening is charged for as long as the connection is open.
+
+Use made-up details only. Free AssemblyAI accounts cannot opt out of their audio being used for training.
+
+`uv run python -m ringwell.voice start` waits for calls from LiveKit instead. Nothing sends it calls yet.
 
 ## Checks
 
