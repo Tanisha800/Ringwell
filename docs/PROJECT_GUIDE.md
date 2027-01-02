@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2027-01-02: design approved, project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, the choice of language model, the agent's instructions, all seven of its tools, and a saved record of each call in place. The receptionist itself is not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. Voice, the web pages and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -24,6 +24,9 @@
 | `backend/ringwell/agent/prompt.py` | Writes the greeting and the agent's instructions from a config |
 | `backend/ringwell/agent/tools.py` | The tools that look things up, and the parts shared by every tool |
 | `backend/ringwell/agent/write_tools.py` | The tools that book, move and cancel |
+| `backend/ringwell/chat.py` | Text chat in the terminal |
+| `backend/ringwell/agent/receptionist.py` | The agent, with its instructions and seven tools |
+| `backend/ringwell/agent/text_chat.py` | Runs one text conversation |
 | `backend/ringwell/agent/call_session.py` | One call from start to end, and what the tools share during it |
 | `backend/ringwell/agent/recorder.py` | Saves what was said and which tools ran |
 | `backend/ringwell/services/call_log.py` | Saves the start, end and outcome of a call |
@@ -55,6 +58,7 @@
 | `backend/tests/test_write_tools.py` | Checks that nothing changes without a read-back and a reply |
 | `backend/tests/test_human_tool.py` | Checks callback requests and the emergency stop |
 | `backend/tests/test_call_log.py` | Checks what is saved about each call |
+| `backend/tests/test_text_chat.py` | Runs whole conversations for all three businesses with a scripted model |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
@@ -74,7 +78,7 @@
 
 ## 2. Architecture
 
-*Mostly planned. Only the YAML files, their validation and sync, the tables for bookings in PostgreSQL, the booking part of the service layer, and the code for the LLM, its instructions and its tools exist so far.*
+*Partly planned. The YAML files, PostgreSQL, the service layer, the LLM and the agent exist. Text chat runs in a terminal and uses them directly. The web app, FastAPI backend, LiveKit Cloud, voice agent and Deepgram are planned.*
 
 ```mermaid
 flowchart TD
@@ -106,10 +110,10 @@ flowchart TD
 
 ## 3. One booking call, step by step
 
-*Mostly planned. Real file and function names are added as each step is built.*
+*These steps work in text chat. The same steps by voice are planned.*
 
-1. The caller picks a business. The server creates a session tied to that business.
-2. The agent greets the caller and says it is an AI assistant and that the call is transcribed. `build_greeting` in `backend/ringwell/agent/prompt.py` writes this. *(Built, except speaking it.)*
+1. The caller picks a business. `TextChat.open` in `backend/ringwell/agent/text_chat.py` starts a call tied to that business.
+2. The agent greets the caller and says it is an AI assistant and that the call is transcribed. `build_greeting` in `backend/ringwell/agent/prompt.py` writes this.
 3. The caller asks for a service and a day. The agent works out the date from the current date in the business's timezone, which `build_instructions` includes with the next 14 dates.
 4. `check_availability` in `backend/ringwell/services/availability.py` returns open slots, and the tool in `backend/ringwell/agent/tools.py` passes them to the LLM. *(Built.)* The agent is told to offer only those slots.
 5. The agent collects name, phone number and the extra fields in the config.
@@ -313,7 +317,7 @@ Existing bookings are left alone. If a staff member is removed, their upcoming b
 
 ## 7. How the hard problems are handled
 
-*Built in the service layer. The agent that uses it is planned.*
+*Built, and used by text chat.*
 
 | Problem | Approach |
 |---|---|
@@ -374,6 +378,18 @@ Three checks are in code, not left to the LLM:
 - A `confirmation_id` works only on the same call, for the same kind of change, and for 10 minutes.
 
 When a time is taken, the error includes that day's other times, which saves a request. Extra details, such as party size, are described to the LLM from the config.
+
+**How text chat works.** `TextChat` joins the parts: it starts the call, runs the `Receptionist` agent and saves the outcome. It needs no audio and no LiveKit server. To try it, run this from `backend/`:
+
+```bash
+uv run python -m ringwell.chat juniper-salon
+```
+
+- **There is always a reply.** If the model fails, or uses too many tools without answering, the caller gets an apology and is asked to repeat. After three failures in a row, the chat says goodbye and ends.
+- **Repeating "yes" is safe.** If a booking was saved but the reply failed, saying yes again returns the same booking.
+- **Choosing a business:** row-level security hides every business until one is chosen. The database function `list_businesses` returns only the ID, short name and display name of active ones.
+
+The planned evaluation will use the same class.
 
 **What is saved about a call.** `CallSession.start` saves the call, `follow` listens to the conversation, and `end` saves the outcome.
 - Turns and tool calls share one count, so together they show the exact order of events.
@@ -462,6 +478,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | Save the transcript in the background | Background, or wait for each save | The caller never waits for the record. The last few rows can be lost if the server stops |
 | 2027-01-02 | Work out the outcome from the database | Database, or ask the LLM | The LLM could say it booked something when it did not |
 | 2027-01-02 | Let the app add to the transcript but not change it | Add only, or full access | A record of what happened should not be edited |
+| 2027-01-02 | Start text chat in the terminal | Terminal, or a web API now | A web API needs call limits first, which come with the session token endpoint |
+| 2027-01-02 | Allow 8 tool steps in one turn | 8, or LiveKit's default of 3 | After 3, LiveKit stops and says nothing |
+| 2027-01-02 | List businesses through one database function | A function, or a looser security rule | It shows three public columns and nothing else |
 | 2027-01-01 | Write out the next 14 dates with their weekdays | List them, or let the LLM work them out | LLMs can match weekdays to dates wrongly. It makes the instructions slightly longer |
 
 ## 9. Problems log
@@ -476,6 +495,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-01 | A missing `DB_APP_PASSWORD` produced an error that showed the other database passwords | Pydantic includes the values it received in its error messages | Hide input values in settings errors | Marking a value as secret does not protect it before validation finishes. Test error messages too |
 | 2027-01-01 | The test for guesses sent together passed even with the protection removed | The requests happened not to overlap, so nothing was being tested | Slow the lookup down in the test so that they must overlap | Remove the protection once and check that its test fails |
 | 2027-01-02 | The agent offered to "connect you with a member of staff" | The instructions said to "pass the caller to a person", but calls cannot be transferred | Say that a person can call back, and add a rule that calls cannot be transferred | Check the wording of instructions against what the system can really do |
+| 2027-01-02 | In tests, a caller could be asked to repeat themselves just as the chat was closing | LiveKit closes a conversation shortly after its fourth failure in a row | Count failures in `TextChat`, and say goodbye after three | Decide when to stop in our own code, before a library does it silently |
 
 ## 10. Testing and evaluation
 
@@ -502,6 +522,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - a whole conversation is saved in order, and a booking in it needs the caller's reply
 - a failed save does not stop the call, and does not put what was said in the server's log
 - the outcome of a call matches what was saved
+- for each demo business, a caller can book, be asked for a missing detail, cancel, and be stopped after an emergency
+- the same person can book with all three businesses, and each one sees only its own booking
+- the chat always replies, even when the model fails
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
 - sync saves every business, updates the same rows, and changes nothing when run again
@@ -536,7 +559,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the chosen business does not leak between transactions or between sessions running together
 - the code contains no business name, and never uses a service, resource or resource type from a config as a fixed value
 
-These cover project setup, config files, database tables, the availability search, identity checks, booking steps, the choice of model, the text of the instructions and the tools only. They never call a real model, so they do not show whether a model follows the instructions. The evaluation will measure that. No receptionist behavior is tested yet.
+These use a scripted model, never a real one, so they do not show whether a real model follows the instructions. The evaluation will measure that. No receptionist behavior is tested yet.
 
 **Evaluation method (planned):** at least 60 scenarios, 20 per business. A simulated caller runs each one in text mode, and a smaller set uses real audio. Pass or fail comes from the final database state wherever possible.
 
@@ -569,7 +592,7 @@ These cover project setup, config files, database tables, the availability searc
 - Speech-to-text can mishear names and numbers.
 - The instructions use about 1,100 tokens and are sent with every request. Groq's free limit is 8,000 tokens a minute. A quick manual check on 2027-01-01 reached it in the third short conversation.
 - In two manual checks, the Groq model asked for the party size again after the caller had already said it. Gemini did not in its one check. How often this happens is not measured yet.
-- The LLM writes the read-back in its own words and may leave something out. In two manual checks, Gemini left out the price, once when it was "starts at" an amount. It also left out the table, name or phone number.
+- The LLM writes the read-back in its own words and may leave something out. In three manual checks, Gemini left out the price. It sometimes also left out the name, phone number or another detail.
 - Free LLM quotas limit how quickly the evaluation can run.
 - Free hosting sleeps when idle, so the first call may be slow.
 - Joined tables, group bookings across resources and closing at or after midnight are not supported.

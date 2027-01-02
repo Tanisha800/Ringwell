@@ -13,9 +13,8 @@ from sqlalchemy.orm import Session
 from desk import Desk
 from factories import CONFIG
 from ringwell.agent.call_session import CallSession
-from ringwell.agent.human_tool import REASONS, build_human_tool
-from ringwell.agent.tools import build_read_tools
-from ringwell.agent.write_tools import build_write_tools
+from ringwell.agent.human_tool import REASONS
+from ringwell.agent.receptionist import build_tools
 from ringwell.db.models import Booking, CallbackRequest
 from ringwell.services.handoff import HandoffReason
 
@@ -29,8 +28,7 @@ async def session(desk: Desk) -> CallSession:
 
 
 def all_tools(session: CallSession) -> dict[str, llm.Tool]:
-    tools = [*build_read_tools(session), *build_write_tools(session), build_human_tool(session)]
-    return {tool.info.name: tool for tool in tools}
+    return {tool.info.name: tool for tool in build_tools(session)}
 
 
 async def use(session: CallSession, tool: str, /, **arguments: Any) -> dict[str, Any]:

@@ -3,11 +3,21 @@
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from ringwell.settings import DatabaseSettings
+
+
+@dataclass(frozen=True)
+class BusinessListing:
+    """What anyone may know about a business before choosing it."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
 
 
 class Database:
@@ -40,6 +50,12 @@ class Database:
                 select(func.set_config("ringwell.business_id", str(business_id), True))
             )
             yield session
+
+    async def list_businesses(self) -> list[BusinessListing]:
+        """The active businesses, by name. No business needs to be chosen first."""
+        async with self._engine.connect() as connection:
+            rows = await connection.execute(text("SELECT id, slug, name FROM list_businesses()"))
+            return [BusinessListing(*row) for row in rows]
 
     async def close(self) -> None:
         await self._engine.dispose()

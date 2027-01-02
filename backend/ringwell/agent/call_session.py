@@ -17,7 +17,7 @@ from ringwell.services.call_log import Channel, end_call, start_call
 from ringwell.services.context import BusinessContext
 
 
-def _read_clock() -> datetime:
+def read_clock() -> datetime:
     return datetime.now(UTC)
 
 
@@ -30,7 +30,7 @@ class CallSession:
     config: BusinessConfig
     call: CallState
     recorder: CallRecorder
-    clock: Callable[[], datetime] = _read_clock
+    clock: Callable[[], datetime] = read_clock
     # The arguments the caller is being asked to agree to, by confirmation ID.
     prepared: dict[uuid.UUID, dict[str, Any]] = field(default_factory=dict)
     # An LLM can ask for several tools at once. Running them one at a time means that
@@ -43,7 +43,7 @@ class CallSession:
         database: Database,
         business_id: uuid.UUID,
         channel: Channel,
-        clock: Callable[[], datetime] = _read_clock,
+        clock: Callable[[], datetime] = read_clock,
     ) -> Self:
         """Save a new call and load the business's config for it."""
         async with database.business_session(business_id) as transaction:

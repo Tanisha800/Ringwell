@@ -20,6 +20,18 @@ class ToolCall:
 
 
 @dataclass(frozen=True)
+class Confirm:
+    """Makes the fake model call a tool again with the last confirmation_id it was given."""
+
+    name: str
+
+    def to_tool_call(self, chat_ctx: llm.ChatContext) -> ToolCall:
+        outputs = [item.output for item in chat_ctx.items if item.type == "function_call_output"]
+        ids = re.findall(r"'confirmation_id': '([^']+)'", " ".join(outputs))
+        return ToolCall(self.name, {"confirmation_id": ids[-1]})
+
+
+@dataclass(frozen=True)
 class Request:
     """What the code under test sent to the model."""
 
@@ -27,7 +39,7 @@ class Request:
     tools: list[llm.Tool]
 
 
-Reply = str | ToolCall | Exception
+Reply = str | ToolCall | Confirm | Exception
 
 
 class FakeLLM(llm.LLM):
@@ -58,9 +70,12 @@ class FakeLLM(llm.LLM):
         self.requests.append(Request(chat_ctx.copy(), list(tools or [])))
         if not self.unused_replies:
             raise AssertionError("The fake LLM was called more often than the test expected")
+        reply = self.unused_replies.pop(0)
+        if isinstance(reply, Confirm):
+            reply = reply.to_tool_call(chat_ctx)
         return _FakeStream(
             self,
-            self.unused_replies.pop(0),
+            reply,
             chat_ctx=chat_ctx,
             tools=tools or [],
             conn_options=conn_options,

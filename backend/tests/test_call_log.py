@@ -10,12 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from desk import Desk
-from fake_llm import FakeLLM, ToolCall
+from fake_llm import Confirm, FakeLLM, ToolCall
 from ringwell.agent import tools
 from ringwell.agent.call_session import CallSession
-from ringwell.agent.human_tool import build_human_tool
-from ringwell.agent.tools import build_read_tools
-from ringwell.agent.write_tools import build_write_tools
+from ringwell.agent.receptionist import build_tools
 from ringwell.db import models
 from ringwell.db.models import Booking, Call, TranscriptTurn
 
@@ -28,12 +26,8 @@ async def session(desk: Desk) -> CallSession:
     return await desk.open_session()
 
 
-def all_tools(session: CallSession) -> list[Any]:
-    return [*build_read_tools(session), *build_write_tools(session), build_human_tool(session)]
-
-
 async def use(session: CallSession, tool: str, /, **arguments: Any) -> dict[str, Any]:
-    [chosen] = [item for item in all_tools(session) if item.info.name == tool]
+    [chosen] = [item for item in build_tools(session) if item.info.name == tool]
     return await chosen(raw_arguments=arguments)
 
 
@@ -49,29 +43,22 @@ def saved[Row: (Call, TranscriptTurn, models.ToolCall)](desk: Desk, model: type[
         return list(session.scalars(select(model).order_by(model.id)))
 
 
-class ConfirmingLLM(FakeLLM):
-    """Passes on the confirmation_id it was given, as a real model does."""
-
-    def chat(self, *, chat_ctx: Any, **options: Any) -> Any:
-        if self.unused_replies and self.unused_replies[0] == "CONFIRM":
-            [output] = [item for item in chat_ctx.items if item.type == "function_call_output"]
-            confirmation_id = output.output.split("'confirmation_id': '")[1].split("'")[0]
-            arguments = {"confirmation_id": confirmation_id}
-            self.unused_replies[0] = ToolCall("create_booking", arguments)
-        return super().chat(chat_ctx=chat_ctx, **options)
-
-
 async def test_a_whole_booking_conversation_is_saved_in_order(desk: Desk):
     session = await CallSession.start(
         desk.database, desk.business_id, "text", clock=lambda: desk.now
     )
-    fake = ConfirmingLLM(
-        [ToolCall("create_booking", TEN), "Monday at ten. Right?", "CONFIRM", "You are booked."]
+    fake = FakeLLM(
+        [
+            ToolCall("create_booking", TEN),
+            "Monday at ten. Right?",
+            Confirm("create_booking"),
+            "You are booked.",
+        ]
     )
 
     async with AgentSession(llm=fake) as conversation:
         session.follow(conversation)
-        await conversation.start(Agent(instructions="Help.", tools=all_tools(session)))
+        await conversation.start(Agent(instructions="Help.", tools=build_tools(session)))
         await conversation.say("Hello.")
         await conversation.run(user_input="Monday at ten, please.")
         await conversation.run(user_input="Yes.")

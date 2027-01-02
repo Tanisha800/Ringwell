@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** The project structure, tooling, three demo businesses, the availability search, customer identity checks, booking, rescheduling and cancelling, the choice of language model, the instructions for the AI, and its tools for looking things up, changing bookings and asking for a person, and a saved record of each call are in place. There is no way to talk to it yet. The receptionist is not built yet.
+**Status: early development.** You can book, move and cancel by text with three demo businesses, in a terminal. Voice and the web pages are not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
@@ -48,6 +48,16 @@ You need [uv](https://docs.astral.sh/uv/), git and Docker. uv installs Python 3.
 PostgreSQL uses port 5433, so it does not clash with one already on 5432. Set `DB_PORT` in `.env` to use another port.
 
 **Changing a database password:** the passwords are saved when the database is first created. To change them, edit `.env`, then run `docker compose down --volumes` and start PostgreSQL again. This deletes all local Ringwell data.
+
+## Talk to a business
+
+Put a `GOOGLE_API_KEY` in `.env` first, or a `GROQ_API_KEY` with `LLM_PROVIDER=groq`. Then run this from `backend/`:
+
+```bash
+uv run python -m ringwell.chat juniper-salon
+```
+
+The other demo businesses are `copper-fig` and `ninefold-repair`. Type `quit` to stop. Chats and bookings are saved in the local database. Use made-up details only, because Google uses free-tier messages to improve its products.
 
 ## Checks
 
