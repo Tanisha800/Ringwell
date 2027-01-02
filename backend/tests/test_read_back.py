@@ -10,6 +10,7 @@ from sqlalchemy import Engine
 
 from desk import Desk
 from factories import CONFIG
+from ringwell.agent.read_back import has_every_detail
 from ringwell.agent.receptionist import build_tools
 from ringwell.agent.wording import say_amount
 from ringwell.db.models import Booking
@@ -94,9 +95,44 @@ async def test_a_caller_cannot_agree_to_details_they_never_heard(desk: Desk):
     session.call.caller_spoke()
     assert session.take_read_back() is None
 
-    with pytest.raises(ToolError, match="before hearing the details"):
-        await create(raw_arguments={"confirmation_id": prepared["confirmation_id"]})
+    # A "yes" only makes the agent read the same details out.
+    again = await create(raw_arguments={"confirmation_id": prepared["confirmation_id"]})
+    assert again == prepared
+    assert session.take_read_back() == prepared["read_back"]
     assert desk.saved(Booking) == []
+
+
+async def test_new_details_are_refused_even_if_the_read_back_was_cut_off(desk: Desk):
+    session = await desk.open_session()
+    [create] = [tool for tool in build_tools(session) if tool.info.name == "create_booking"]
+    request = {"service": "hour", "day": "2027-03-01", "start_time": "10:00", **ADA}
+    prepared = await create(raw_arguments=request | {"details": {"quiet": True}})
+    session.take_read_back()
+    session.call.caller_spoke()
+
+    with pytest.raises(ToolError, match="differ from what was read back: start_time"):
+        await create(
+            raw_arguments={
+                "confirmation_id": prepared["confirmation_id"],
+                "start_time": "11:00",
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("spoken", "heard"),
+    [
+        ("Here is the booking: Hour at 10:00 AM. Name: Ada. Is that all correct?", True),
+        ("Here is the booking:  Hour at 10:00 AM.  Name: Ada.", True),
+        ("Here is the booking: Hour at 10:00 AM. Name: Ada. Is that", True),
+        ("Here is the booking: Hour at 10:00 AM. Name:", False),
+        ("Your booking is ready.", False),
+        ("", False),
+    ],
+)
+def test_a_read_back_counts_only_if_every_detail_was_spoken(spoken: str, heard: bool):
+    text = "Here is the booking: Hour at 10:00 AM. Name: Ada. Is that all correct?"
+    assert has_every_detail(spoken, text) == heard
 
 
 @pytest.mark.parametrize(

@@ -185,7 +185,8 @@ async def _create_booking(
     session: CallSession, context: BusinessContext, arguments: _CreateArguments
 ) -> dict[str, Any]:
     if pending_id := arguments.confirmation_id:
-        _refuse_changes(session, context, arguments)
+        if again := _check_confirmation(session, context, arguments):
+            return again
         booked = await confirm_booking(context, session.call, pending_id)
         return {
             "status": "booked",
@@ -215,7 +216,8 @@ async def _reschedule_booking(
     session: CallSession, context: BusinessContext, arguments: _RescheduleArguments
 ) -> dict[str, Any]:
     if pending_id := arguments.confirmation_id:
-        _refuse_changes(session, context, arguments)
+        if again := _check_confirmation(session, context, arguments):
+            return again
         moved = await confirm_reschedule(context, session.call, pending_id)
         return {"status": "moved", "booking": describe_booking(context, moved.after)}
 
@@ -240,7 +242,8 @@ async def _cancel_booking(
     session: CallSession, context: BusinessContext, arguments: _CancelArguments
 ) -> dict[str, Any]:
     if pending_id := arguments.confirmation_id:
-        _refuse_changes(session, context, arguments)
+        if again := _check_confirmation(session, context, arguments):
+            return again
         cancelled = await confirm_cancellation(context, session.call, pending_id)
         return {"status": "cancelled", "booking": describe_booking(context, cancelled)}
 
@@ -261,6 +264,10 @@ def _ask_for_yes(
     read_back: str,
 ) -> dict[str, Any]:
     session.prepared[pending_id] = expected
+    return _read_out(pending_id, read_back)
+
+
+def _read_out(pending_id: uuid.UUID, read_back: str) -> dict[str, Any]:
     return {
         "status": "nothing has changed yet",
         "read_back": read_back,
@@ -282,18 +289,27 @@ def _as_arguments(context: BusinessContext, details: BookingDetails) -> dict[str
     }
 
 
+def _check_confirmation(
+    session: CallSession, context: BusinessContext, arguments: _WriteArguments
+) -> dict[str, Any] | None:
+    """Read the details out again if the caller has not heard them all.
+
+    Interrupting is normal, so this is not an error. Nothing changes until they are heard.
+    """
+    _refuse_changes(session, context, arguments)
+    if read_back := session.unheard.get(arguments.confirmation_id):
+        return _read_out(arguments.confirmation_id, read_back)
+    return None
+
+
 def _refuse_changes(
     session: CallSession, context: BusinessContext, arguments: _WriteArguments
 ) -> None:
-    """Refuse a confirmation the caller never heard, or one that carries different details.
+    """Refuse a confirmation that carries different details.
 
     Ignoring new details would book the old version after a caller says "yes, but make it eleven".
     Repeating the same details is fine. The service layer handles an unknown ID.
     """
-    if arguments.confirmation_id in session.unheard:
-        raise llm.ToolError(
-            f"Nothing has changed. The caller spoke before hearing the details. {START_AGAIN}"
-        )
     expected = session.prepared.get(arguments.confirmation_id)
     if expected is None:
         return

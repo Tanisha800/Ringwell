@@ -134,6 +134,46 @@ async def test_a_caller_can_book_by_voice(answer, owner_engine: Engine):
     assert ("agent", read_back) in heard
 
 
+@pytest.mark.parametrize(
+    ("spoken", "books_at_once"),
+    [
+        ("Here is the booking: Hour on Monday, March 1, 2027", False),
+        (
+            "Here is the booking: Hour on Monday, March 1, 2027 at 10:00 AM. Any: Ann. Name: "
+            + "Ada Example. Phone: (312) 555-0123. Price: free. Is that",
+            True,
+        ),
+    ],
+)
+async def test_a_caller_who_interrupts_still_hears_every_detail_before_booking(
+    answer, owner_engine: Engine, spoken: str, books_at_once: bool
+):
+    confirm = Confirm("create_booking")
+    replies = [ToolCall("create_booking", TEN), confirm, *([] if books_at_once else [confirm])]
+    async with answer(*replies, "You are booked.") as phone:
+        speaker = phone.conversation.output.audio
+        speaker.pause_after = spoken
+        phone.conversation.stt.hear("Monday at ten, please.")
+        async with asyncio.timeout(10):
+            while not phone.agent_says[-1].endswith("correct?"):
+                await asyncio.sleep(0.01)
+            while phone.conversation.agent_state != "speaking":
+                await asyncio.sleep(0.01)
+        read_back = phone.agent_says[-1]
+
+        answer_to_yes = await phone.say("Yes.")
+        if books_at_once:
+            assert answer_to_yes == "You are booked."
+        else:
+            assert answer_to_yes.endswith(read_back)
+            assert saved(owner_engine, Booking.id) == []
+            assert await phone.say("Yes.") == "You are booked."
+
+    assert len(saved(owner_engine, Booking.id)) == 1
+    # The record shows what the caller heard, not what the agent meant to say.
+    assert ("agent", spoken) in saved(owner_engine, TranscriptTurn.speaker, TranscriptTurn.text)
+
+
 async def test_a_model_failure_is_not_met_with_silence(answer):
     failure = APIConnectionError("offline", retryable=False)
     async with answer(failure, "Hello again.", failure, failure, failure) as phone:

@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. The voice agent works with a microphone: one real call of 2 minutes 41 seconds ended in a booking. A web page can start a call through LiveKit Cloud. In one test call from it, a recorded question got a correct spoken answer, and both appeared in the live transcript. No booking has been made that way yet. The dashboard and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. The voice agent works with a microphone: one real call of 2 minutes 41 seconds ended in a booking. A web page can start a call through LiveKit Cloud. In one test call from it, a recorded question got a correct spoken answer, and both appeared in the live transcript. In another test call through LiveKit Cloud, a scripted caller interrupted the read-back, heard it again and then booked. The dashboard and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -397,7 +397,7 @@ Names match if only capitals, accents, spaces or punctuation differ. Different s
 Four checks are in code, not left to the LLM:
 - The caller must have spoken between the two calls. `CallSession.follow` counts the caller's turns from the conversation.
 - If the second call carries different details, such as a new time after "yes, but make it eleven", it is refused. The new details must be read back first.
-- If the caller speaks before the read-back is said, it is dropped and its `confirmation_id` is refused. They cannot agree to details they never heard.
+- If the caller speaks before the read-back is said, or interrupts it before the last detail, a "yes" changes nothing. The same details are read out again. Code compares the words that were spoken with the read-back. Answering during the final question is fine, because every detail has been heard by then.
 - A `confirmation_id` works only on the same call, for the same kind of change, and for 10 minutes.
 
 When a time is taken, the error includes that day's other times, which saves a request. Extra details, such as party size, are described to the LLM from the config.
@@ -417,6 +417,8 @@ The planned evaluation will use the same class.
 **How voice works.** LiveKit gives the voice agent one job for each call. `take_call` in `backend/ringwell/voice.py` finds the business, starts the call, creates the speech services and runs the same `Receptionist` as text chat.
 - **The business comes from our server.** It is in the job's metadata, which only a holder of the LiveKit API secret can write. The caller cannot choose it.
 - **Taking turns:** the speech-to-text service decides when the caller has finished. A small local voice detector notices when they interrupt.
+- **How long it waits:** 0.128 seconds of silence if the sentence sounds finished, and 1.28 seconds if it does not. These are AssemblyAI's own defaults. The table below shows why they were chosen.
+- **When the caller interrupts:** the agent stops, and only the words that were spoken are saved. After a noise with no words, LiveKit continues the sentence after two seconds.
 - **No silence after a failure:** if the LLM fails, the agent apologizes. After three failures in a row, it says goodbye and ends the call.
 - **No watching or recording:** LiveKit lets others in a room control the agent's session by default, and its dashboard can turn on recording. Both are off in code.
 - **A clean ending:** when a call ends, fails or the caller leaves, the conversation, both speech connections and the database are closed, and the outcome is saved. If one step fails, the others still run.
@@ -439,6 +441,19 @@ To try it with this computer's microphone, see "Talk by voice" in `README.md`. T
 The notice says that the visitor talks to an AI, that their voice and words go to outside services that may use them for training, that the call is saved, and that they should not share real details.
 
 The page gets the list of businesses from `GET /businesses`, which returns only their names and short names. Browsers let only the address in `WEB_ORIGIN` use the API.
+
+**How the silence setting was chosen.** In a real call, the old limit of one second cut the caller off: "I want to fix my", then "Bathroom." Nine phrases were then spoken by a computer voice and sent to AssemblyAI with different limits, on 2027-01-02. Six of them had a pause of 0.7 to 1.6 seconds inside.
+
+| Longest silence | Phrases split in two, out of 6 | Wait after a name or phone number | Runs |
+|---|---|---|---|
+| 1.0 s (old) | 4, 4 | About 1.3 s, when not split | 2 |
+| 1.28 s (now) | 2, 3, 2, 2 | About 1.6 s | 4 |
+| 1.6 s | 2, 2 | About 1.9 s | 2 |
+| 2.0 s | 1, 1 | About 2.3 s | 2 |
+
+- Sentences that sound finished ended after about half a second with every limit.
+- "No." followed by "After three PM" was always split, because "No." sounds finished.
+- This is a small test with one computer voice. Real callers pause differently.
 
 **How a browser gets a call.** `POST /calls` in `backend/ringwell/api.py` takes the business's short name and nothing else. Any other field is refused.
 1. The API checks the limits below and saves a pass in `call_passes`.
@@ -579,6 +594,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | Use AssemblyAI instead of Deepgram for listening, speaking and detecting the end of a turn | AssemblyAI, or wait for Deepgram | Deepgram sign-up was failing, so there was no key to build with. AssemblyAI covers both directions and has an official LiveKit plugin |
 | 2027-01-02 | Use Cartesia models for the LiveKit backup | Cartesia, or AssemblyAI's models through LiveKit | The same models would not help if AssemblyAI were down. The voice and accuracy will differ between providers |
 | 2027-01-02 | Switch speech provider by hand | By hand, or automatic failover | Failover could use up the small backup credit unnoticed, and mix providers in the evaluation results. Someone must act during an outage |
+| 2027-01-02 | Read the details again if the caller cut them off | Read again, stop the caller from interrupting, or accept the yes | The caller can always interrupt, and never agrees to something they did not hear. Someone in a hurry hears it twice |
+| 2027-01-02 | Wait up to 1.28 seconds for a caller who pauses | 1.0, 1.28, 1.6 or 2.0 | Fewer callers are cut off than with 1.0. Waiting 2.0 cut off fewer still, but made every name and phone number feel slow |
 | 2027-01-02 | Turn off early replies in voice calls | Off, or LiveKit's default of guessing before the caller finishes | Guesses use extra LLM requests, which are limited, and could use up a read-back. Replies may start slightly later |
 | 2027-01-02 | Give each call a pass that works once | A pass, or LiveKit's token alone | A token can be used again until it expires, which would get around the limits |
 | 2027-01-02 | Count calls in PostgreSQL | PostgreSQL, memory, or Redis | The API and the voice agent share the counts, and a restart does not reset them. Each request needs a short lock |
@@ -603,6 +620,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-01 | The test for guesses sent together passed even with the protection removed | The requests happened not to overlap, so nothing was being tested | Slow the lookup down in the test so that they must overlap | Remove the protection once and check that its test fails |
 | 2027-01-02 | The agent offered to "connect you with a member of staff" | The instructions said to "pass the caller to a person", but calls cannot be transferred | Say that a person can call back, and add a rule that calls cannot be transferred | Check the wording of instructions against what the system can really do |
 | 2027-01-02 | In tests, a caller could be asked to repeat themselves just as the chat was closing | LiveKit closes a conversation shortly after its fourth failure in a row | Count failures in `TextChat`, and say goodbye after three | Decide when to stop in our own code, before a library does it silently |
+| 2027-01-02 | A caller could interrupt a read-back and then agree to details they had not heard | The code noted when a read-back started, but not whether it was finished | Compare the words that were spoken with the full read-back | Starting to say something is not the same as the caller hearing it |
+| 2027-01-02 | In a real call, the agent answered in the middle of the caller's sentence | One second of silence ended the turn | Wait up to 1.28 seconds, after comparing four limits | Try settings with pauses like those of real callers |
 | 2027-01-02 | In manual checks, Gemini left the price, and sometimes other details, out of the read-back | The LLM wrote it in its own words | Write it in code and say it without asking the LLM | If something must always be said, do not leave it to an instruction |
 | 2027-01-02 | The read-back of a saved booking listed the extra details in a different order from the config | PostgreSQL's `jsonb` type does not keep the order of keys | Take the order from the config | A new test that compared the whole sentence found this. Checking for single words would have missed it |
 | 2027-01-02 | Someone in the same LiveKit room could have read the conversation and sent the agent messages | LiveKit's `session_host` option is on by default, which a log message in a test showed | Turn it off, with a test | Read the logs of passing tests, and check a library's defaults before making anything public |
@@ -631,7 +650,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - the tools change nothing until the caller replies, and a repeated confirmation books once
 - a confirmation with different details is refused
 - a read-back contains every detail, is said word for word without asking the model, and is never said after an emergency
-- a caller cannot confirm details they never heard
+- a caller cannot confirm details they never heard, also when they interrupt the read-back
 - a caller cannot change someone else's booking through the tools
 - a callback needs someone to call, except in an emergency
 - an emergency stops every other tool on that call, and no other call
@@ -733,12 +752,11 @@ The call page has its own tests. Run `pnpm test` from `frontend/`.
 - Speech-to-text can mishear names and numbers.
 - The instructions use about 1,100 tokens and are sent with every request. Groq's free limit is 8,000 tokens a minute. A quick manual check on 2027-01-01 reached it in the third short conversation.
 - In two manual checks, the Groq model asked for the party size again after the caller had already said it. Gemini did not in its one check. How often this happens is not measured yet.
-- The read-back is complete but long, and could feel slow by voice. What should happen when a caller interrupts it is not decided yet.
-- The agent waits up to one second of silence before replying. This comes from the documentation, not from real calls, and will be tuned later.
+- The read-back is complete but long. In one call it took about 20 seconds, and a caller who interrupts it hears it again from the start.
+- A caller who pauses for longer than 1.28 seconds in the middle of a sentence can still be cut off.
 - If listening or speaking keeps failing, LiveKit ends the call without an explanation.
 - Someone who uses a token again within seconds of hanging up can stay in an empty room. No agent joins, so no speech or LLM is used, but it can use up LiveKit's free connection minutes.
-- Only one question and answer has been held through LiveKit Cloud, with a recorded voice. Booking that way is not tried yet.
-- In that call, the assistant took almost 6 seconds to start answering. This is one turn, not a measurement. Delays will be recorded for every turn later.
+- In two test calls with a computer voice, the assistant often needed 5 to 7 seconds to start answering. This is not a proper measurement. Delays will be recorded for every turn later.
 - The API runs only on the same computer for now. Behind a hosting service, every visitor could look like one address until that is set up.
 - Someone with many network addresses can use up the day's calls for everyone.
 - The LLM still judges whether the caller's reply means yes.

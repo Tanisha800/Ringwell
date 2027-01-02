@@ -9,6 +9,7 @@ from typing import Any, Self
 
 from livekit.agents import AgentSession, ConversationItemAddedEvent
 
+from ringwell.agent.read_back import has_every_detail
 from ringwell.agent.recorder import CallRecorder
 from ringwell.config import BusinessConfig
 from ringwell.db.session import Database
@@ -29,8 +30,9 @@ class CallSession:
     clock: Callable[[], datetime] = read_clock
     # The arguments the caller is being asked to agree to, by confirmation ID.
     prepared: dict[uuid.UUID, dict[str, Any]] = field(default_factory=dict)
-    # Prepared changes whose read-back was never said, so the caller cannot agree to them.
-    unheard: set[uuid.UUID] = field(default_factory=set)
+    # Read-backs the caller has not heard to the end, by confirmation ID. The caller cannot
+    # agree to these yet.
+    unheard: dict[uuid.UUID, str] = field(default_factory=dict)
     # What to say next exactly as written: the caller's turn, the confirmation ID and the words.
     _read_back: tuple[int, uuid.UUID, str] | None = None
     # An LLM can ask for several tools at once. Running them one at a time means that
@@ -67,6 +69,8 @@ class CallSession:
                 self.call.caller_spoke()
                 self.recorder.record_turn("caller", message.text_content)
             elif message.role == "assistant":
+                # If the caller interrupted, this holds only the words that were spoken.
+                self._note_heard(message.text_content)
                 self.recorder.record_turn("agent", message.text_content)
 
         conversation.on("conversation_item_added", on_item)
@@ -83,10 +87,16 @@ class CallSession:
         if waiting is None:
             return None
         turn, confirmation_id, text = waiting
+        # Until it has been spoken, because the caller may interrupt it.
+        self.unheard[confirmation_id] = text
         if self.call.emergency or turn != self.call.caller_turns:
-            self.unheard.add(confirmation_id)
             return None
         return text
+
+    def _note_heard(self, spoken: str) -> None:
+        for confirmation_id, text in list(self.unheard.items()):
+            if has_every_detail(spoken, text):
+                del self.unheard[confirmation_id]
 
     async def end(self) -> str:
         """Finish saving the call, and return what came of it."""

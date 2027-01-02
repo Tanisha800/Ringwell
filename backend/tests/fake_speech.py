@@ -106,6 +106,8 @@ class Speaker(io.AudioOutput):
             sample_rate=RATE,
         )
         self._played = 0.0
+        # Words after which the next long reply stops, until the caller interrupts it.
+        self.pause_after: str | None = None
 
     async def capture_frame(self, frame: rtc.AudioFrame) -> None:
         await super().capture_frame(frame)
@@ -115,7 +117,7 @@ class Speaker(io.AudioOutput):
 
     def flush(self) -> None:
         super().flush()
-        if self._played:
+        if self._played and self.pause_after is None:
             played, self._played = self._played, 0.0
             # LiveKit first needs a moment to match the words to the sound.
             asyncio.get_running_loop().call_later(
@@ -124,4 +126,11 @@ class Speaker(io.AudioOutput):
             )
 
     def clear_buffer(self) -> None:
-        self.flush()
+        if self.pause_after is None:
+            self.flush()
+            return
+        spoken, self.pause_after = self.pause_after, None
+        played, self._played = self._played, 0.0
+        self.on_playback_finished(
+            playback_position=played, interrupted=True, synchronized_transcript=spoken
+        )

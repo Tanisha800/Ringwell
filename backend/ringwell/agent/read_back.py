@@ -14,6 +14,16 @@ from ringwell.services.context import BusinessContext
 QUESTION = "Is that all correct?"
 
 
+def has_every_detail(spoken: str, read_back: str) -> bool:
+    """Whether the caller heard all the details, even if they answered during the question."""
+    return _letters(read_back.removesuffix(QUESTION)) in _letters(spoken)
+
+
+def _letters(text: str) -> str:
+    # Spaces and punctuation can differ when LiveKit works out which words were spoken.
+    return "".join(character for character in text.casefold() if character.isalnum())
+
+
 def read_back_booking(context: BusinessContext, details: BookingDetails) -> str:
     return _join(
         f"Here is the booking: {details.service_name} on {_when(context, details)}",

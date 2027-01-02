@@ -59,10 +59,11 @@ def _create_assemblyai(settings: VoiceSettings, names: list[str]) -> Speech:
             language_codes="en",
             keyterms_prompt=names,
             # Milliseconds of silence. The turn ends after the first if the sentence sounds
-            # finished, and after the second in any case. The plugin's own maximum of 100
-            # would cut callers off when AssemblyAI decides the end of a turn.
-            min_turn_silence=100,
-            max_turn_silence=1000,
+            # finished, and after the second in any case. These are AssemblyAI's own defaults,
+            # which the plugin would replace. A maximum of 1000 cut callers off as they paused,
+            # and 2000 added a long wait after every name and phone number.
+            min_turn_silence=128,
+            max_turn_silence=1280,
             vad_threshold=0.3,
         ),
         speak=assemblyai.TTS(model="assemblyai-tts-1-1", voice="aai-montgomery", api_key=key),
