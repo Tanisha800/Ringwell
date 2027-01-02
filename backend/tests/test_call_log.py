@@ -13,11 +13,15 @@ from desk import Desk
 from fake_llm import Confirm, FakeLLM, ToolCall
 from ringwell.agent import tools
 from ringwell.agent.call_session import CallSession
-from ringwell.agent.receptionist import build_tools
+from ringwell.agent.receptionist import Receptionist, build_tools
 from ringwell.db import models
 from ringwell.db.models import Booking, Call, TranscriptTurn
 
 ADA = {"name": "Ada Example", "phone": "312 555 0123"}
+READ_BACK = (
+    "Here is the booking: Hour on Monday, March 1, 2027 at 10:00 AM. Any: Ann. Name: Ada Example. "
+    "Phone: (312) 555-0123. Price: free. Is that all correct?"
+)
 TEN = {"service": "hour", "day": "2027-03-01", "start_time": "10:00", **ADA}
 
 
@@ -50,7 +54,6 @@ async def test_a_whole_booking_conversation_is_saved_in_order(desk: Desk):
     fake = FakeLLM(
         [
             ToolCall("create_booking", TEN),
-            "Monday at ten. Right?",
             Confirm("create_booking"),
             "You are booked.",
         ]
@@ -58,7 +61,7 @@ async def test_a_whole_booking_conversation_is_saved_in_order(desk: Desk):
 
     async with AgentSession(llm=fake) as conversation:
         session.follow(conversation)
-        await conversation.start(Agent(instructions="Help.", tools=build_tools(session)))
+        await conversation.start(Receptionist(session))
         await conversation.say("Hello.")
         await conversation.run(user_input="Monday at ten, please.")
         await conversation.run(user_input="Yes.")
@@ -74,7 +77,7 @@ async def test_a_whole_booking_conversation_is_saved_in_order(desk: Desk):
         (1, "agent", "Hello."),
         (2, "caller", "Monday at ten, please."),
         (3, "create_booking", "nothing has changed yet"),
-        (4, "agent", "Monday at ten. Right?"),
+        (4, "agent", READ_BACK),
         (5, "caller", "Yes."),
         (6, "create_booking", "booked"),
         (7, "agent", "You are booked."),

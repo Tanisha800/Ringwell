@@ -1,8 +1,8 @@
 """The tools that book, move and cancel.
 
 Each one works in two calls. The first checks everything and changes nothing. It returns the
-details to read back and a confirmation_id. The second passes that ID and makes the change, but
-the service layer refuses it unless the caller has spoken in between.
+read-back, which the agent says word for word, and a confirmation_id. The second passes that ID
+and makes the change, but the service layer refuses it unless the caller has spoken in between.
 """
 
 import uuid
@@ -14,16 +14,19 @@ from livekit.agents import llm
 from pydantic import field_validator, model_validator
 
 from ringwell.agent.call_session import CallSession
+from ringwell.agent.read_back import (
+    read_back_booking,
+    read_back_cancellation,
+    read_back_move,
+)
 from ringwell.agent.tools import (
     START_AGAIN,
     Arguments,
     build_tool,
     describe_booking,
 )
-from ringwell.agent.wording import say_phone, say_price
 from ringwell.config.schema import BookingField
 from ringwell.services.booking_changes import (
-    ExistingBooking,
     confirm_cancellation,
     confirm_reschedule,
     prepare_cancellation,
@@ -40,9 +43,10 @@ from ringwell.services.customers import names_match, normalize_phone
 
 TWO_CALLS = (
     "This takes two calls. First call it with the details: nothing changes yet, and you get a "
-    "confirmation_id. Read the details back and ask if they are right. Only after the caller "
-    "clearly says yes, call it again with just the confirmation_id. If the caller changes "
-    "anything, start again with the new details and no confirmation_id."
+    "confirmation_id. The caller is read all the details and asked if they are right, so do not "
+    "do that yourself. Only after the caller clearly says yes, call it again with just the "
+    "confirmation_id. If the caller changes anything, start again with the new details and no "
+    "confirmation_id."
 )
 
 CONFIRMATION_ID = {
@@ -186,7 +190,7 @@ async def _create_booking(
         return {
             "status": "booked",
             "booking_id": str(booked.booking_id),
-            "booking": _read_back(context, booked.details),
+            "booking": describe_booking(context, booked.details),
         }
 
     arguments.require("service", "day", "start_time", "name", "phone")
@@ -203,7 +207,7 @@ async def _create_booking(
         session,
         prepared.pending_id,
         _as_arguments(context, prepared.details),
-        _read_back(context, prepared.details),
+        read_back_booking(context, prepared.details),
     )
 
 
@@ -213,7 +217,7 @@ async def _reschedule_booking(
     if pending_id := arguments.confirmation_id:
         _refuse_changes(session, context, arguments)
         moved = await confirm_reschedule(context, session.call, pending_id)
-        return {"status": "moved", "booking": _read_back(context, moved.after)}
+        return {"status": "moved", "booking": describe_booking(context, moved.after)}
 
     arguments.require("booking_id", "day", "start_time")
     prepared = await prepare_reschedule(
@@ -228,7 +232,7 @@ async def _reschedule_booking(
         session,
         prepared.pending_id,
         _as_arguments(context, move.after) | {"booking_id": arguments.booking_id},
-        {"now": _read_back(context, move.before), "new": _read_back(context, move.after)},
+        read_back_move(context, move),
     )
 
 
@@ -238,7 +242,7 @@ async def _cancel_booking(
     if pending_id := arguments.confirmation_id:
         _refuse_changes(session, context, arguments)
         cancelled = await confirm_cancellation(context, session.call, pending_id)
-        return {"status": "cancelled", "booking": _read_back(context, cancelled)}
+        return {"status": "cancelled", "booking": describe_booking(context, cancelled)}
 
     arguments.require("booking_id")
     prepared = await prepare_cancellation(context, session.call, arguments.booking_id)
@@ -246,7 +250,7 @@ async def _cancel_booking(
         session,
         prepared.pending_id,
         {"booking_id": arguments.booking_id},
-        _read_back(context, prepared.booking),
+        read_back_cancellation(context, prepared.booking),
     )
 
 
@@ -254,25 +258,14 @@ def _ask_for_yes(
     session: CallSession,
     pending_id: uuid.UUID,
     expected: dict[str, Any],
-    read_back: dict[str, Any],
+    read_back: str,
 ) -> dict[str, Any]:
     session.prepared[pending_id] = expected
     return {
         "status": "nothing has changed yet",
-        "next_step": "Read these details back and ask if they are right. Then wait.",
-        "details": read_back,
+        "read_back": read_back,
         "confirmation_id": str(pending_id),
     }
-
-
-def _read_back(
-    context: BusinessContext, booking: BookingDetails | ExistingBooking
-) -> dict[str, Any]:
-    described = describe_booking(context, booking) | {"name": booking.customer_name}
-    if isinstance(booking, BookingDetails):
-        described["phone"] = say_phone(booking.phone)
-        described["price"] = say_price(booking.price, context.config.business.currency)
-    return described
 
 
 def _as_arguments(context: BusinessContext, details: BookingDetails) -> dict[str, Any]:
@@ -292,11 +285,15 @@ def _as_arguments(context: BusinessContext, details: BookingDetails) -> dict[str
 def _refuse_changes(
     session: CallSession, context: BusinessContext, arguments: _WriteArguments
 ) -> None:
-    """Refuse a confirmation that also carries different details.
+    """Refuse a confirmation the caller never heard, or one that carries different details.
 
-    Ignoring them would book the old version after a caller says "yes, but make it eleven".
+    Ignoring new details would book the old version after a caller says "yes, but make it eleven".
     Repeating the same details is fine. The service layer handles an unknown ID.
     """
+    if arguments.confirmation_id in session.unheard:
+        raise llm.ToolError(
+            f"Nothing has changed. The caller spoke before hearing the details. {START_AGAIN}"
+        )
     expected = session.prepared.get(arguments.confirmation_id)
     if expected is None:
         return

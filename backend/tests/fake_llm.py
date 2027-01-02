@@ -39,7 +39,8 @@ class Request:
     tools: list[llm.Tool]
 
 
-Reply = str | ToolCall | Confirm | Exception
+# A list makes the model call several tools at once.
+Reply = str | ToolCall | list[ToolCall] | Confirm | Exception
 
 
 class FakeLLM(llm.LLM):
@@ -91,11 +92,15 @@ class _FakeStream(llm.LLMStream):
         match self._reply:
             case Exception():
                 raise self._reply
-            case ToolCall(name, arguments):
-                call = llm.FunctionToolCall(
-                    name=name, arguments=json.dumps(arguments), call_id=uuid4().hex
-                )
-                self._send(llm.ChoiceDelta(role="assistant", tool_calls=[call]))
+            case ToolCall() | list():
+                wanted = self._reply if isinstance(self._reply, list) else [self._reply]
+                calls = [
+                    llm.FunctionToolCall(
+                        name=tool.name, arguments=json.dumps(tool.arguments), call_id=uuid4().hex
+                    )
+                    for tool in wanted
+                ]
+                self._send(llm.ChoiceDelta(role="assistant", tool_calls=calls))
             case str():
                 # Sent in pieces, as a real model does.
                 for piece in re.findall(r"\s*\S+", self._reply):

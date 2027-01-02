@@ -6,6 +6,7 @@ The business, the call and the time come from the server. The LLM cannot choose 
 """
 
 import logging
+import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import date, datetime, timedelta
 from itertools import groupby
@@ -59,8 +60,8 @@ NO_SLOTS = {
 }
 
 START_AGAIN = (
-    "Call the tool again with all the details and no confirmation_id. Then read the details back "
-    "and ask again."
+    "Call the tool again with all the details and no confirmation_id. The caller then hears the "
+    "new details and is asked again."
 )
 
 EMERGENCY_ADVICE = (
@@ -192,6 +193,9 @@ def build_tool[Args: Arguments](
     async def tool(raw_arguments: dict[str, object]) -> dict[str, Any]:
         with session.recorder.record_tool(name, raw_arguments) as record:
             record.result = await check_and_run(raw_arguments)
+            # Only now is it certain that the prepared change was saved.
+            if text := record.result.get("read_back"):
+                session.read_back_next(uuid.UUID(record.result["confirmation_id"]), text)
             return record.result
 
     async def check_and_run(raw_arguments: dict[str, object]) -> dict[str, Any]:

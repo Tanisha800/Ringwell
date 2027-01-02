@@ -80,8 +80,8 @@ async def test_services_come_with_prices_in_words(
     result = await use(session, "get_services")
 
     assert [service["price"] for service in result["services"]] == [
-        "55.00 USD",
-        "starts at 140.00 USD",
+        "$55",
+        "starts at $140",
         "free",
         "no set price, a person must quote it",
     ]
@@ -89,7 +89,7 @@ async def test_services_come_with_prices_in_words(
         "service": "a",
         "name": "A",
         "minutes": 60,
-        "price": "55.00 USD",
+        "price": "$55",
         "provided_by": [{"resource": "ann", "name": "Ann"}],
     }
 

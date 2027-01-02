@@ -1,6 +1,7 @@
 """Writes dates, times and prices in words the agent can read out."""
 
 from datetime import date, datetime, time
+from decimal import Decimal
 
 import phonenumbers
 
@@ -24,12 +25,17 @@ def say_minutes(minutes: int) -> str:
     return f"{amount} {unit}{'' if amount == 1 else 's'}"
 
 
+def say_amount(amount: Decimal, currency: str) -> str:
+    number = f"{amount:,.0f}" if amount == amount.to_integral_value() else f"{amount:,.2f}"
+    return f"${number}" if currency == "USD" else f"{number} {currency}"
+
+
 def say_price(price: Price, currency: str) -> str:
     match price.type:
         case "fixed":
-            return f"{price.amount:.2f} {currency}"
+            return say_amount(price.amount, currency)
         case "from":
-            return f"starts at {price.amount:.2f} {currency}"
+            return f"starts at {say_amount(price.amount, currency)}"
         case "free":
             return "free"
         case "on_request":

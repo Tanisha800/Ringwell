@@ -40,6 +40,7 @@ class Example:
     starts_at: datetime
     resource: str
     missing: str
+    read_back: str
     fields: dict[str, Any] = field(default_factory=dict)
 
 
@@ -56,6 +57,9 @@ EXAMPLES = [
         starts_at=datetime(2027, 3, 2, 16, tzinfo=UTC),
         resource="priya",
         missing="first_visit",
+        read_back="Here is the booking: Haircut on Tuesday, March 2, 2027 at 10:00 AM. Staff: Priya. "
+        "Name: Ada Example. Phone: (212) 555-0123. Price: $55. First visit: yes. "
+        "Is that all correct?",
         fields={"first_visit": True},
     ),
     Example(
@@ -70,6 +74,9 @@ EXAMPLES = [
         # The only table that is large enough.
         resource="long_eight",
         missing="party_size",
+        read_back="Here is the booking: Table reservation on Saturday, February 27, 2027 at 7:00 PM. "
+        "Table: Long table for eight. Name: Ada Example. Phone: (212) 555-0123. Price: free. "
+        "Party size: 6. Occasion: Birthday. Is that all correct?",
         fields={"party_size": 6, "occasion": "Birthday"},
     ),
     Example(
@@ -84,6 +91,10 @@ EXAMPLES = [
         # The other plumber does not start until ten.
         resource="sam",
         missing="address",
+        read_back="Here is the booking: Plumbing repair on Tuesday, March 2, 2027 at 8:00 AM. "
+        "Technician: Sam. Name: Ada Example. Phone: (212) 555-0123. Price: starts at $120. "
+        "Service address: 12 Example Street. Problem description: Leaking sink. "
+        "Is that all correct?",
         fields={"address": "12 Example Street", "problem": "Leaking sink"},
     ),
 ]
@@ -104,7 +115,7 @@ class Phonebook:
 
     async def book(self, example: Example) -> None:
         create = ToolCall("create_booking", example.request | ADA)
-        replies = create, "Is that right?", Confirm("create_booking"), "Booked."
+        replies = create, Confirm("create_booking"), "Booked."
         async with self.chat(example.slug, *replies) as chat:
             await chat.send("I would like to book.")
             await chat.send("Yes.")
@@ -129,10 +140,10 @@ def test_every_demo_business_has_an_example():
 @every_business
 async def test_a_caller_can_book(phonebook: Phonebook, example: Example):
     create = ToolCall("create_booking", example.request | ADA)
-    replies = create, "Is that right?", Confirm("create_booking"), "You are booked."
+    replies = create, Confirm("create_booking"), "You are booked."
     async with phonebook.chat(example.slug, *replies) as chat:
         assert "AI assistant" in chat.greeting
-        assert await chat.send("I would like to book.") == "Is that right?"
+        assert await chat.send("I would like to book.") == example.read_back
         assert phonebook.saved(Booking) == []
         assert await chat.send("Yes.") == "You are booked."
 
@@ -169,14 +180,14 @@ async def test_a_caller_can_find_and_cancel_their_booking(phonebook: Phonebook, 
     replies = [
         ToolCall("find_booking", ADA),
         ToolCall("cancel_booking", {"booking_id": str(booking_id)}),
-        "Shall I cancel it?",
         Confirm("cancel_booking"),
         "It is cancelled.",
     ]
     async with phonebook.chat(example.slug, *replies) as chat:
-        await chat.send("Please cancel my booking.")
+        question = await chat.send("Please cancel my booking.")
         await chat.send("Yes.")
 
+    assert question.startswith("This will cancel: ")
     assert chat.outcome == "cancelled"
     assert [status for (status,) in phonebook.saved(Booking.status)] == ["cancelled"]
 
@@ -195,6 +206,36 @@ async def test_an_emergency_stops_booking(phonebook: Phonebook, example: Example
 
     assert chat.outcome == "emergency"
     assert phonebook.saved(Booking) == []
+
+
+async def test_the_model_is_not_asked_to_write_the_read_back(phonebook: Phonebook):
+    example = EXAMPLES[0]
+    create = ToolCall("create_booking", example.request | ADA)
+    async with phonebook.chat(example.slug, create, "Of course.") as chat:
+        assert await chat.send("I would like to book.") == example.read_back
+        assert len(chat._conversation.llm.requests) == 1
+
+        # It is said once, and the model knows what the caller was asked.
+        assert await chat.send("Can you wait a moment?") == "Of course."
+        context = chat._conversation.llm.requests[-1].chat_ctx
+        assert example.read_back in [
+            item.text_content for item in context.items if item.type == "message"
+        ]
+
+
+async def test_an_emergency_is_never_answered_with_a_read_back(phonebook: Phonebook):
+    example = EXAMPLES[0]
+    replies = [
+        [
+            ToolCall("create_booking", example.request | ADA),
+            ToolCall("request_human", {"reason": "emergency", "summary": "Smoke"}),
+        ],
+        "Please call emergency services.",
+    ]
+    async with phonebook.chat(example.slug, *replies) as chat:
+        answer = await chat.send("Book me in. Actually, there is smoke!")
+
+    assert answer == "Please call emergency services."
 
 
 async def test_businesses_do_not_share_customers_or_bookings(phonebook: Phonebook):
@@ -238,7 +279,6 @@ async def test_saying_yes_again_after_a_failed_reply_does_not_book_twice(phonebo
     example = EXAMPLES[0]
     replies = [
         ToolCall("create_booking", example.request | ADA),
-        "Is that right?",
         Confirm("create_booking"),
         APIConnectionError("offline", retryable=False),
         Confirm("create_booking"),

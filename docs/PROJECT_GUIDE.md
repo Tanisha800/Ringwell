@@ -24,6 +24,7 @@
 | `backend/ringwell/agent/prompt.py` | Writes the greeting and the agent's instructions from a config |
 | `backend/ringwell/agent/tools.py` | The tools that look things up, and the parts shared by every tool |
 | `backend/ringwell/agent/write_tools.py` | The tools that book, move and cancel |
+| `backend/ringwell/agent/read_back.py` | Writes the sentences a caller must agree to before a change |
 | `backend/ringwell/chat.py` | Text chat in the terminal |
 | `backend/ringwell/agent/receptionist.py` | The agent, with its instructions and seven tools |
 | `backend/ringwell/agent/text_chat.py` | Runs one text conversation |
@@ -56,6 +57,7 @@
 | `backend/tests/test_prompt.py` | Checks the greeting and instructions for every business |
 | `backend/tests/test_read_tools.py` | Checks the tools that look things up |
 | `backend/tests/test_write_tools.py` | Checks that nothing changes without a read-back and a reply |
+| `backend/tests/test_read_back.py` | Checks that read-backs contain every detail |
 | `backend/tests/test_human_tool.py` | Checks callback requests and the emergency stop |
 | `backend/tests/test_call_log.py` | Checks what is saved about each call |
 | `backend/tests/test_text_chat.py` | Runs whole conversations for all three businesses with a scripted model |
@@ -118,7 +120,7 @@ flowchart TD
 4. `check_availability` in `backend/ringwell/services/availability.py` returns open slots, and the tool in `backend/ringwell/agent/tools.py` passes them to the LLM. *(Built.)* The agent is told to offer only those slots.
 5. The agent collects name, phone number and the extra fields in the config.
 6. The first `create_booking` call, in `backend/ringwell/agent/write_tools.py`, runs `prepare_booking` in `backend/ringwell/services/bookings.py`. It checks the details and saves a pending action. It does not book anything. *(Built.)*
-7. The agent reads everything back and asks for a yes.
+7. The agent reads everything back and asks for a yes. Code writes these words in `backend/ringwell/agent/read_back.py`, and the LLM is not involved. *(Built.)*
 8. After the caller replies, a second `create_booking` call passes the `confirmation_id` and runs `confirm_booking`, which checks everything again and books. *(Built.)*
 9. PostgreSQL accepts the booking, or rejects it if the slot was just taken. *(Built.)* If rejected, the agent will offer other slots.
 10. The transcript and tool calls are saved during the call, and the outcome when it ends. `CallSession` in `backend/ringwell/agent/call_session.py` does this. *(Built, except the delays.)*
@@ -369,12 +371,15 @@ Names match if only capitals, accents, spaces or punctuation differ. Different s
 - **One tool runs at a time in each call.** An LLM can request several at once. Without this, many guesses at a name sent together could all be checked before the first failure was counted.
 
 **How the LLM changes bookings.** `build_write_tools` in `backend/ringwell/agent/write_tools.py` makes `create_booking`, `reschedule_booking` and `cancel_booking`. Each one is called twice:
-1. With the details. Nothing changes. The tool returns what to read back and a `confirmation_id`.
+1. With the details. Nothing changes. The tool returns the read-back and a `confirmation_id`, and the agent says the read-back word for word.
 2. With only the `confirmation_id`, after the caller says yes. The tool makes the change.
 
-Three checks are in code, not left to the LLM:
+**Code writes the read-back, not the LLM.** For example: "Here is the booking: Haircut on Tuesday, March 2, 2027 at 10:00 AM. Staff: Maya. Name: Ada Example. Phone: (212) 555-0123. Price: $55. First visit: yes. Is that all correct?" The labels come from the config. `Receptionist.llm_node` says it in place of the LLM's next reply, which also saves one request. A cancellation leaves out the phone number and price.
+
+Four checks are in code, not left to the LLM:
 - The caller must have spoken between the two calls. `CallSession.follow` counts the caller's turns from the conversation.
 - If the second call carries different details, such as a new time after "yes, but make it eleven", it is refused. The new details must be read back first.
+- If the caller speaks before the read-back is said, it is dropped and its `confirmation_id` is refused. They cannot agree to details they never heard.
 - A `confirmation_id` works only on the same call, for the same kind of change, and for 10 minutes.
 
 When a time is taken, the error includes that day's other times, which saves a request. Extra details, such as party size, are described to the LLM from the config.
@@ -481,6 +486,7 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | Start text chat in the terminal | Terminal, or a web API now | A web API needs call limits first, which come with the session token endpoint |
 | 2027-01-02 | Allow 8 tool steps in one turn | 8, or LiveKit's default of 3 | After 3, LiveKit stops and says nothing |
 | 2027-01-02 | List businesses through one database function | A function, or a looser security rule | It shows three public columns and nothing else |
+| 2027-01-02 | Write the read-back in code | Code, or ask the LLM to include everything | The caller always hears every detail. The wording is less natural, and longer than the agent's other replies |
 | 2027-01-01 | Write out the next 14 dates with their weekdays | List them, or let the LLM work them out | LLMs can match weekdays to dates wrongly. It makes the instructions slightly longer |
 
 ## 9. Problems log
@@ -496,6 +502,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-01 | The test for guesses sent together passed even with the protection removed | The requests happened not to overlap, so nothing was being tested | Slow the lookup down in the test so that they must overlap | Remove the protection once and check that its test fails |
 | 2027-01-02 | The agent offered to "connect you with a member of staff" | The instructions said to "pass the caller to a person", but calls cannot be transferred | Say that a person can call back, and add a rule that calls cannot be transferred | Check the wording of instructions against what the system can really do |
 | 2027-01-02 | In tests, a caller could be asked to repeat themselves just as the chat was closing | LiveKit closes a conversation shortly after its fourth failure in a row | Count failures in `TextChat`, and say goodbye after three | Decide when to stop in our own code, before a library does it silently |
+| 2027-01-02 | In manual checks, Gemini left the price, and sometimes other details, out of the read-back | The LLM wrote it in its own words | Write it in code and say it without asking the LLM | If something must always be said, do not leave it to an instruction |
+| 2027-01-02 | The read-back of a saved booking listed the extra details in a different order from the config | PostgreSQL's `jsonb` type does not keep the order of keys | Take the order from the config | A new test that compared the whole sentence found this. Checking for single words would have missed it |
 
 ## 10. Testing and evaluation
 
@@ -515,6 +523,8 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - eight wrong names and one right one sent together still stop after three attempts
 - the tools change nothing until the caller replies, and a repeated confirmation books once
 - a confirmation with different details is refused
+- a read-back contains every detail, is said word for word without asking the model, and is never said after an emergency
+- a caller cannot confirm details they never heard
 - a caller cannot change someone else's booking through the tools
 - a callback needs someone to call, except in an emergency
 - an emergency stops every other tool on that call, and no other call
@@ -592,7 +602,8 @@ These use a scripted model, never a real one, so they do not show whether a real
 - Speech-to-text can mishear names and numbers.
 - The instructions use about 1,100 tokens and are sent with every request. Groq's free limit is 8,000 tokens a minute. A quick manual check on 2027-01-01 reached it in the third short conversation.
 - In two manual checks, the Groq model asked for the party size again after the caller had already said it. Gemini did not in its one check. How often this happens is not measured yet.
-- The LLM writes the read-back in its own words and may leave something out. In three manual checks, Gemini left out the price. It sometimes also left out the name, phone number or another detail.
+- The read-back is complete but long, and could feel slow by voice. What should happen when a caller interrupts it is not decided yet.
+- The LLM still judges whether the caller's reply means yes.
 - Free LLM quotas limit how quickly the evaluation can run.
 - Free hosting sleeps when idle, so the first call may be slow.
 - Joined tables, group bookings across resources and closing at or after midnight are not supported.

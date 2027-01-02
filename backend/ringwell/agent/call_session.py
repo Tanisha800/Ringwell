@@ -33,6 +33,10 @@ class CallSession:
     clock: Callable[[], datetime] = read_clock
     # The arguments the caller is being asked to agree to, by confirmation ID.
     prepared: dict[uuid.UUID, dict[str, Any]] = field(default_factory=dict)
+    # Prepared changes whose read-back was never said, so the caller cannot agree to them.
+    unheard: set[uuid.UUID] = field(default_factory=set)
+    # What to say next exactly as written: the caller's turn, the confirmation ID and the words.
+    _read_back: tuple[int, uuid.UUID, str] | None = None
     # An LLM can ask for several tools at once. Running them one at a time means that
     # guesses made together still count towards the limit on identity attempts.
     one_at_a_time: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -70,6 +74,23 @@ class CallSession:
                 self.recorder.record_turn("agent", message.text_content)
 
         conversation.on("conversation_item_added", on_item)
+
+    def read_back_next(self, confirmation_id: uuid.UUID, text: str) -> None:
+        self._read_back = self.call.caller_turns, confirmation_id, text
+
+    def take_read_back(self) -> str | None:
+        """The read-back to say now, if there is one. It is given out only once.
+
+        An old one is dropped if the caller has spoken since, or if there is an emergency.
+        """
+        waiting, self._read_back = self._read_back, None
+        if waiting is None:
+            return None
+        turn, confirmation_id, text = waiting
+        if self.call.emergency or turn != self.call.caller_turns:
+            self.unheard.add(confirmation_id)
+            return None
+        return text
 
     async def end(self) -> str:
         """Finish saving the call, and return what came of it."""

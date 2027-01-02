@@ -70,15 +70,10 @@ async def test_first_call_reads_back_and_second_call_books(caller: Caller):
     prepared = await caller.use("create_booking", **TEN)
 
     assert prepared["status"] == "nothing has changed yet"
-    assert prepared["details"] == {
-        "service": "Hour",
-        "with": "Ann",
-        "starts": "Monday, March 1, 2027 at 10:00 AM",
-        "name": "Ada Example",
-        "phone": "(312) 555-0123",
-        "price": "free",
-        "details": {},
-    }
+    assert prepared["read_back"] == (
+        "Here is the booking: Hour on Monday, March 1, 2027 at 10:00 AM. Any: Ann. "
+        "Name: Ada Example. Phone: (312) 555-0123. Price: free. Is that all correct?"
+    )
     assert caller.bookings() == []
 
     caller.says_something()
@@ -169,8 +164,10 @@ async def test_booking_can_be_moved_then_cancelled(caller: Caller):
     prepared = await caller.use(
         "reschedule_booking", booking_id=booking_id, day="2027-03-01", start_time="13:00"
     )
-    assert prepared["details"]["now"]["starts"].endswith("10:00 AM")
-    assert prepared["details"]["new"]["starts"].endswith("1:00 PM")
+    assert prepared["read_back"].startswith(
+        "Here is the change: Hour moves from Monday, March 1, 2027 at 10:00 AM "
+        "to Monday, March 1, 2027 at 1:00 PM. Any: Ann. Name: Ada Example."
+    )
     caller.says_something()
     moved = await caller.use("reschedule_booking", confirmation_id=prepared["confirmation_id"])
     assert moved["status"] == "moved"
