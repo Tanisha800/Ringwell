@@ -4,26 +4,38 @@ LiveKit gives it one job for each call. To talk to a business through this compu
 microphone, without LiveKit, set VOICE_CONSOLE_BUSINESS and use "console" instead of "start".
 """
 
+import asyncio
 import json
+import logging
 import os
 import sys
 import uuid
 from contextlib import AsyncExitStack
 
+from livekit import api
 from livekit.agents import AgentServer, JobContext, cli, room_io
 from pydantic import ValidationError
 
 from ringwell.agent.call_session import CallSession
 from ringwell.agent.prompt import build_greeting
 from ringwell.agent.receptionist import Receptionist
-from ringwell.agent.voice_call import apologize_for_failures, create_conversation
+from ringwell.agent.voice_call import (
+    apologize_for_failures,
+    create_conversation,
+    end_when_time_is_up,
+)
 from ringwell.db.session import Database
 from ringwell.llm import create_llm
-from ringwell.settings import DatabaseSettings, LLMSettings, VoiceSettings
+from ringwell.services.call_limits import end_pass, use_pass
+from ringwell.services.context import BusinessContext, read_clock
+from ringwell.settings import AGENT_NAME, CallLimits, DatabaseSettings, LLMSettings, VoiceSettings
 from ringwell.speech import check_speech_settings, create_speech
 
-# A named agent joins only the rooms it is sent to.
-AGENT_NAME = "receptionist"
+logger = logging.getLogger(__name__)
+
+# How many times to try to close a room, and the seconds between tries.
+CLOSE_ROOM_TRIES = 20
+CLOSE_ROOM_WAIT = 1.0
 
 
 async def take_call(job: JobContext) -> None:
@@ -46,6 +58,11 @@ async def _answer(job: JobContext, cleanup: AsyncExitStack) -> None:
 
     business_id = await _find_business(job, settings, database)
     if not job.is_fake_job():
+        if not await _accept_pass(job, database, business_id, cleanup):
+            logger.warning("Refused a call, because its pass was already used or is too old")
+            await _close_room(job)
+            job.shutdown("the pass was refused")
+            return
         # Nothing is saved for a caller who never arrives.
         await job.connect()
         await job.wait_for_participant()
@@ -71,7 +88,45 @@ async def _answer(job: JobContext, cleanup: AsyncExitStack) -> None:
         # Otherwise a setting in LiveKit's dashboard could record the call.
         record=False,
     )
+    end_when_time_is_up(conversation, CallLimits().max_minutes * 60)
     await conversation.say(build_greeting(call.config))
+
+
+async def _close_room(job: JobContext) -> None:
+    """Disconnect a refused caller.
+
+    LiveKit says a new room is not found for its first few seconds. Its own delete_room helper
+    ignores that answer, which would leave the caller connected.
+    """
+    request = api.DeleteRoomRequest(room=job.job.room.name)
+    for _ in range(CLOSE_ROOM_TRIES):
+        try:
+            await job.api.room.delete_room(request)
+            return
+        except api.TwirpError as error:
+            if error.code != api.TwirpErrorCode.NOT_FOUND:
+                raise
+        await asyncio.sleep(CLOSE_ROOM_WAIT)
+    # Usually because the caller has already left.
+    logger.info("The refused call's room was never found")
+
+
+async def _accept_pass(
+    job: JobContext, database: Database, business_id: uuid.UUID, cleanup: AsyncExitStack
+) -> bool:
+    """Use up the caller's pass, and free the line when the call ends."""
+    pass_id = uuid.UUID(json.loads(job.job.metadata)["pass_id"])
+
+    async def free_the_line() -> None:
+        async with database.business_session(business_id) as session:
+            await end_pass(await BusinessContext.load(session, business_id, read_clock()), pass_id)
+
+    async with database.business_session(business_id) as session:
+        context = await BusinessContext.load(session, business_id, read_clock())
+        if not await use_pass(context, pass_id):
+            return False
+    cleanup.push_async_callback(free_the_line)
+    return True
 
 
 async def _find_business(job: JobContext, settings: VoiceSettings, database: Database) -> uuid.UUID:

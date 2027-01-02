@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from livekit import api
 from livekit.agents import AgentSession, APIConnectionError, JobContext, inference, room_io
 from livekit.agents.testing import fake_job_context
 from livekit.plugins import assemblyai
@@ -23,11 +24,12 @@ from fake_llm import Confirm, FakeLLM, Reply, ToolCall
 from fake_speech import Silence, Speaker, fake_speech
 from ringwell import voice
 from ringwell.agent.call_session import CallSession
-from ringwell.agent.voice_call import create_conversation
-from ringwell.agent.wording import APOLOGY, GOODBYE
+from ringwell.agent.voice_call import create_conversation, end_when_time_is_up
+from ringwell.agent.wording import APOLOGY, GOODBYE, TIME_IS_UP
 from ringwell.config import BusinessConfig
-from ringwell.db.models import Booking, Call, TranscriptTurn
-from ringwell.settings import DatabaseSettings, VoiceSettings
+from ringwell.db.models import Booking, Call, CallPass, TranscriptTurn
+from ringwell.services.call_limits import issue_pass
+from ringwell.settings import CallLimits, DatabaseSettings, VoiceSettings
 from ringwell.speech import create_speech
 
 TEN = {
@@ -182,6 +184,88 @@ async def test_a_job_without_a_business_is_refused(metadata: str):
 async def test_the_microphone_needs_a_known_business(desk: Desk):
     with fake_job_context() as job, pytest.raises(ValueError, match="VOICE_CONSOLE_BUSINESS"):
         await voice._find_business(job, VoiceSettings(_env_file=None), desk.database)
+
+
+async def test_a_call_ends_when_its_time_is_up(answer, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        voice, "end_when_time_is_up", lambda call, _seconds: end_when_time_is_up(call, 0.5)
+    )
+    closed = asyncio.Event()
+    async with answer() as phone:
+        phone.conversation.on("close", lambda _event: closed.set())
+        async with asyncio.timeout(10):
+            await closed.wait()
+
+    assert " ".join(phone.agent_says).endswith(TIME_IS_UP)
+
+
+@pytest.fixture
+def join(answer, desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
+    """Handles a job as if it came from LiveKit. Returns what was done to the room."""
+
+    async def join(pass_id: uuid.UUID) -> list[str]:
+        done: list[str] = []
+
+        def note(name: str) -> Callable[..., Any]:
+            async def noted(*_arguments: Any, **_options: Any) -> None:
+                done.append(name)
+
+            return noted
+
+        metadata = json.dumps({"business_id": str(desk.business_id), "pass_id": str(pass_id)})
+        answer.prepare()
+        monkeypatch.setattr(voice, "read_clock", lambda: desk.now)
+        monkeypatch.setattr(voice, "create_speech", lambda _settings, _config: fake_speech())
+        with fake_job_context(job_metadata=metadata) as job:
+            monkeypatch.setattr(job, "is_fake_job", lambda: False)
+            for name in ("connect", "wait_for_participant"):
+                monkeypatch.setattr(job, name, note(name))
+            monkeypatch.setattr(voice, "_close_room", note("close_room"))
+            monkeypatch.setattr(AgentSession, "start", note("start"))
+            monkeypatch.setattr(AgentSession, "say", note("say"))
+            await voice.take_call(job)
+            await Phone.hang_up(SimpleNamespace(job=job))
+        return done
+
+    return join
+
+
+async def test_a_pass_is_good_for_one_call(join, desk: Desk, owner_engine: Engine):
+    pass_id = await desk.run(lambda context: issue_pass(context, CallLimits(), "someone"))
+
+    assert await join(pass_id) == ["connect", "wait_for_participant", "start", "say"]
+    [(answered_at, ended_at)] = saved(owner_engine, CallPass.answered_at, CallPass.ended_at)
+    assert answered_at is not None
+    assert ended_at is not None
+
+    # The same token could still open the room again, but nobody answers.
+    assert await join(pass_id) == ["close_room"]
+    assert len(saved(owner_engine, Call.id)) == 1
+
+
+async def test_an_invented_pass_is_refused(join, owner_engine: Engine):
+    assert await join(uuid.uuid4()) == ["close_room"]
+    assert saved(owner_engine, Call.id) == []
+
+
+@pytest.mark.parametrize("misses", [0, 3, 100])
+async def test_a_refused_room_is_closed_once_livekit_finds_it(
+    misses: int, monkeypatch: pytest.MonkeyPatch
+):
+    """LiveKit does not find a new room for the first few seconds."""
+    tries = []
+
+    async def delete_room(request: api.DeleteRoomRequest) -> None:
+        tries.append(request.room)
+        if len(tries) <= misses:
+            raise api.TwirpError(api.TwirpErrorCode.NOT_FOUND, "no such room", status=404)
+
+    monkeypatch.setattr(voice, "CLOSE_ROOM_WAIT", 0)
+    room = SimpleNamespace(name="call-1")
+    service = SimpleNamespace(room=SimpleNamespace(delete_room=delete_room))
+    await voice._close_room(SimpleNamespace(job=SimpleNamespace(room=room), api=service))
+
+    assert tries == ["call-1"] * min(misses + 1, voice.CLOSE_ROOM_TRIES)
 
 
 async def test_speech_is_closed_when_the_call_ends(answer):

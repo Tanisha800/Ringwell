@@ -47,6 +47,7 @@ class Desk:
         self.business_id = business_id
         self.engine = engine
         self.now = NOW
+        self._sessions: list[CallSession] = []
 
     async def run[T](self, step: Callable[[BusinessContext], Awaitable[T]]) -> T:
         async with self.database.business_session(self.business_id) as session:
@@ -63,7 +64,13 @@ class Desk:
             self.database, self.business_id, "text", clock=lambda: self.now
         )
         session.call.caller_spoke()
+        self._sessions.append(session)
         return session
+
+    async def finish_saving(self) -> None:
+        """Wait for background saves. One that is cut off could keep a lock on its rows."""
+        for session in self._sessions:
+            await session.recorder.finish()
 
     async def prepare(self, call: CallState, **changes: Any) -> PreparedBooking:
         return await self.run(lambda context: prepare_booking(context, call, request(**changes)))

@@ -143,8 +143,12 @@ def save_config(owner_engine: Engine, delete_saved_rows: None) -> Callable[..., 
 
 
 @pytest.fixture
-def desk(database: Database, save_config: Callable[..., uuid.UUID], owner_engine: Engine) -> Desk:
-    return Desk(database, save_config(CONFIG), owner_engine)
+async def desk(
+    database: Database, save_config: Callable[..., uuid.UUID], owner_engine: Engine
+) -> AsyncIterator[Desk]:
+    desk = Desk(database, save_config(CONFIG), owner_engine)
+    yield desk
+    await desk.finish_saving()
 
 
 @pytest.fixture

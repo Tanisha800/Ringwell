@@ -11,6 +11,7 @@ from ringwell.config.schema import Price
 # reply failed. Repeating a "yes" is safe, because the same confirmation never books twice.
 APOLOGY = "Sorry, I had a problem just then. Could you say that again?"
 GOODBYE = "Sorry, I'm having technical problems and have to stop here. Please try again later."
+TIME_IS_UP = "Sorry, this call has reached its time limit, so I have to stop here. Goodbye."
 
 # LiveKit closes a conversation after more failures than this, without telling the caller.
 MAX_FAILURES_IN_A_ROW = 3

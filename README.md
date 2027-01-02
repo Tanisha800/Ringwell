@@ -2,7 +2,7 @@
 
 A configurable voice AI receptionist for any business that takes appointments. Each business is described in a config file, so adding one should need no code changes.
 
-**Status: early development.** You can book, move and cancel by text with three demo businesses, in a terminal. The voice agent is built but has only been tested with scripted speech. The web pages are not built yet.
+**Status: early development.** You can book, move and cancel by text with three demo businesses, in a terminal. You can also talk to them with your computer's microphone. The web pages are not built yet.
 
 See the [project guide](docs/PROJECT_GUIDE.md) for the design, the decisions behind it and what is planned.
 
@@ -75,7 +75,24 @@ This uses your computer's microphone and needs no LiveKit account. Wear headphon
 
 Use made-up details only. Free AssemblyAI accounts cannot opt out of their audio being used for training.
 
-`uv run python -m ringwell.voice start` waits for calls from LiveKit instead. Nothing sends it calls yet.
+## Calls through LiveKit
+
+The call page is not built yet, so this is only useful for development.
+
+1. Create a free [LiveKit Cloud](https://cloud.livekit.io) project and put its URL, key and secret in `.env`. Use the copy button for the secret, because the page shows dots instead.
+2. From `backend/`, start the voice agent:
+
+   ```bash
+   uv run python -m ringwell.voice start
+   ```
+
+3. In a second terminal, start the API on `http://127.0.0.1:8000`:
+
+   ```bash
+   uv run python -m ringwell.api
+   ```
+
+`POST /calls` with `{"business": "juniper-salon"}` returns a LiveKit URL and a token for one call. The `CALL_` settings in `.env` change the call limits.
 
 ## Checks
 

@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Self
 
 from livekit.agents import AgentSession, ConversationItemAddedEvent
@@ -14,11 +14,7 @@ from ringwell.config import BusinessConfig
 from ringwell.db.session import Database
 from ringwell.services.call import CallState
 from ringwell.services.call_log import Channel, end_call, start_call
-from ringwell.services.context import BusinessContext
-
-
-def read_clock() -> datetime:
-    return datetime.now(UTC)
+from ringwell.services.context import BusinessContext, read_clock
 
 
 @dataclass

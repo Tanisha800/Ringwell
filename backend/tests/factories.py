@@ -12,6 +12,7 @@ from ringwell.db.models import (
     Business,
     Call,
     CallbackRequest,
+    CallPass,
     Customer,
     PendingAction,
     Resource,
@@ -178,4 +179,5 @@ def fill_business(session: Session, slug: str) -> Business:
             business_id=business.id, call_id=call.id, reason="emergency", summary="Example"
         ),
     )
+    add(session, CallPass(business_id=business.id, visitor="example", issued_at=end))
     return business

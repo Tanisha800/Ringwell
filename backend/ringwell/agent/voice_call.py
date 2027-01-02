@@ -1,5 +1,6 @@
 """A spoken conversation. It uses the same agent and tools as text chat."""
 
+import asyncio
 import logging
 
 from livekit.agents import (
@@ -11,7 +12,7 @@ from livekit.agents import (
 )
 
 from ringwell.agent.receptionist import MAX_TOOL_STEPS
-from ringwell.agent.wording import APOLOGY, GOODBYE, MAX_FAILURES_IN_A_ROW
+from ringwell.agent.wording import APOLOGY, GOODBYE, MAX_FAILURES_IN_A_ROW, TIME_IS_UP
 from ringwell.speech import Speech
 
 logger = logging.getLogger(__name__)
@@ -67,3 +68,15 @@ def apologize_for_failures(conversation: AgentSession) -> None:
 
     conversation.on("error", on_error)
     conversation.on("conversation_item_added", on_item)
+
+
+def end_when_time_is_up(conversation: AgentSession, seconds: float) -> None:
+    """End a long call. LiveKit's token only limits when a caller can join, not how long."""
+
+    def end() -> None:
+        conversation.interrupt(force=True)
+        conversation.say(TIME_IS_UP, allow_interruptions=False)
+        conversation.shutdown(drain=True)
+
+    timer = asyncio.get_running_loop().call_later(seconds, end)
+    conversation.on("close", lambda _event: timer.cancel())

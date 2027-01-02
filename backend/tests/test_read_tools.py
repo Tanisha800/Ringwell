@@ -78,6 +78,7 @@ async def test_services_come_with_prices_in_words(
     }
     session = await CallSession.start(database, save_config(content), "text")
     result = await use(session, "get_services")
+    await session.recorder.finish()
 
     assert [service["price"] for service in result["services"]] == [
         "$55",

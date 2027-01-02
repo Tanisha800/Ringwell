@@ -1,6 +1,6 @@
 # Ringwell project guide
 
-**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. The voice agent is built and passes its tests with scripted speech, but no real call has been recorded here yet. The web pages and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
+**Status on 2027-01-02: you can book, move and cancel by text with all three demo businesses, in a terminal. The voice agent works with a microphone: one real call of 2 minutes 41 seconds ended in a booking. An API hands out passes for browser calls, and short test calls through LiveKit Cloud connected to the agent and played its greeting. The web pages and the evaluation are not built yet.** Anything marked "Planned" is a design, not a working feature. This guide changes in the same commit as the code it describes.
 
 ## 1. Summary
 
@@ -19,7 +19,7 @@
 |---|---|
 | `businesses/` | Config files for three fictional businesses |
 | `backend/ringwell/` | Python package. It holds the version number and settings so far |
-| `backend/ringwell/settings.py` | Reads the database and language model settings |
+| `backend/ringwell/settings.py` | Reads all settings from `.env` and checks them |
 | `backend/ringwell/llm.py` | Creates the chosen language model |
 | `backend/ringwell/agent/prompt.py` | Writes the greeting and the agent's instructions from a config |
 | `backend/ringwell/agent/tools.py` | The tools that look things up, and the parts shared by every tool |
@@ -27,6 +27,8 @@
 | `backend/ringwell/agent/read_back.py` | Writes the sentences a caller must agree to before a change |
 | `backend/ringwell/chat.py` | Text chat in the terminal |
 | `backend/ringwell/voice.py` | Starts the voice agent, and handles each call from start to end |
+| `backend/ringwell/api.py` | The web API. It gives a browser what it needs to join one call |
+| `backend/ringwell/services/call_limits.py` | Limits how many voice calls can be made |
 | `backend/ringwell/agent/voice_call.py` | Settings for a spoken conversation, and what to say when the LLM fails |
 | `backend/ringwell/speech.py` | Creates the speech services. The only file with speech provider code |
 | `backend/ringwell/agent/receptionist.py` | The agent, with its instructions and seven tools |
@@ -66,6 +68,8 @@
 | `backend/tests/test_text_chat.py` | Runs whole conversations for all three businesses with a scripted model |
 | `backend/tests/test_voice.py` | Runs spoken conversations, and checks the speech providers and clean endings |
 | `backend/tests/fake_speech.py` | Scripted listening and speaking for tests |
+| `backend/tests/test_api.py` | Checks what a browser is given, and what it is refused |
+| `backend/tests/test_call_limits.py` | Checks each call limit, and that a pass works once |
 | `backend/tests/test_settings.py` | Checks required settings and hidden passwords |
 | `backend/tests/test_config.py` | Checks that bad configs are rejected with clear messages |
 | `backend/tests/test_demo_businesses.py` | Checks the three business files, and that the code mentions none of them |
@@ -85,7 +89,7 @@
 
 ## 2. Architecture
 
-*Partly planned. The YAML files, PostgreSQL, the service layer, the LLM, the agent and the voice agent exist. Text chat and a microphone test run in a terminal. The web app and FastAPI backend are planned. The voice agent can join LiveKit Cloud rooms, but nothing creates them yet.*
+*Partly planned. The YAML files, PostgreSQL, the service layer, the LLM, the agent and the voice agent exist. Text chat and a microphone test run in a terminal. The FastAPI backend only starts voice calls so far. The web app is planned.*
 
 ```mermaid
 flowchart TD
@@ -106,7 +110,7 @@ flowchart TD
 | Part | Job |
 |---|---|
 | Web app | Call page and admin dashboard |
-| FastAPI backend | Session tokens, text chat, dashboard data |
+| FastAPI backend | Session tokens now. Text chat and dashboard data are planned |
 | LiveKit Cloud | Carries live audio between browser and agent |
 | Voice agent | Runs the conversation and calls tools |
 | AssemblyAI | Turns speech into text and text into speech. LiveKit Inference is the backup |
@@ -117,7 +121,7 @@ flowchart TD
 
 ## 3. One booking call, step by step
 
-*These steps work in text chat. By voice, they have only been tested with scripted speech. Until the call page exists, a voice call starts in `take_call` in `backend/ringwell/voice.py` instead of `TextChat.open`.*
+*These steps work in text chat. By voice, the automated tests use scripted speech, and one real microphone call has ended in a booking. A voice call starts in `take_call` in `backend/ringwell/voice.py` instead of `TextChat.open`. The call page is planned.*
 
 1. The caller picks a business. `TextChat.open` in `backend/ringwell/agent/text_chat.py` starts a call tied to that business.
 2. The agent greets the caller and says it is an AI assistant and that the call is transcribed. `build_greeting` in `backend/ringwell/agent/prompt.py` writes this.
@@ -152,12 +156,12 @@ flowchart TD
 | AssemblyAI | One provider for both speech directions, an official LiveKit plugin, and $50 of free credit with no card | Deepgram, separate providers | One outage affects listening and speaking. Free accounts cannot opt out of model training |
 | LiveKit Inference, with Cartesia models | A backup from a different company, using the LiveKit keys | A second direct account | The free plan stops at $2.50 a month |
 | Ruff | Checks and formats code with one fast tool | Flake8 with Black | Does not check types |
+| FastAPI, run by uvicorn | Works well with Pydantic and async Python | Django, Flask | Fewer built-in features, such as an admin site |
 
 **Chosen but not installed yet**
 
 | Choice | Why | Alternatives | Trade-off |
 |---|---|---|---|
-| FastAPI | Works well with Pydantic and async Python | Django, Flask | Fewer built-in features, such as an admin site |
 | Next.js, TypeScript, Tailwind | One app for the call page and dashboard | Plain React with Vite | More framework than a small site needs |
 
 ### Choosing the language model
@@ -205,6 +209,7 @@ There are two databases: `ringwell` for development and `ringwell_test` for test
 | `transcript_turns` | Who spoke, what they said, when, and its place in the call | Call | Read, add |
 | `tool_calls` | Tool name, arguments, result or refusal, how long it took, and its place in the call | Call | Read, add |
 | `callback_requests` | Why a person is needed, a summary, name and phone, open or done | Call | Read, add, update |
+| `call_passes` | When a voice call was allowed, answered and ended, and a code for the visitor | Business | Read, add, update, delete |
 
 Constraints:
 - Every table except `businesses` has a `business_id` that cannot be empty.
@@ -411,6 +416,30 @@ The planned evaluation will use the same class.
 
 To try it with this computer's microphone, see "Talk by voice" in `README.md`. This needs no LiveKit account.
 
+**How a browser gets a call.** `POST /calls` in `backend/ringwell/api.py` takes the business's short name and nothing else. Any other field is refused.
+1. The API checks the limits below and saves a pass in `call_passes`.
+2. It returns two things: the LiveKit URL and a signed token. The token works for two minutes, for one room, and allows only a microphone.
+3. When the caller joins, LiveKit creates the room and sends the agent there. The token names the business and the pass, and the browser cannot change them.
+4. The agent uses up the pass and starts the call. If the pass was already used, it closes the room, which disconnects the caller.
+
+A pass is needed because a LiveKit token can be used again until it expires, and its expiry does not end a call.
+
+| Setting in `.env` | Default | Limits |
+|---|---|---|
+| `CALL_MAX_MINUTES` | 5 | Length of a call. The agent then says goodbye and hangs up |
+| `CALL_MAX_AT_ONCE` | 3 | Calls at the same time |
+| `CALL_MAX_PER_MINUTE` | 4 | New calls a minute. AssemblyAI's free limit is 5 |
+| `CALL_MAX_PER_VISITOR_PER_HOUR` | 5 | Calls an hour from one network address |
+| `CALL_MAX_PER_DAY` | 30 | Calls in any 24 hours |
+
+- All limits except the one for visitors count every business together, because they share the same free accounts.
+- At the default limits, listening costs at most about $1.13 a day: 30 calls of 5 minutes at $0.45 an hour. Speaking and the LLM are extra.
+- Requests take turns, so several at the same moment cannot pass a limit together.
+- A refused request gets status 429 and the number of seconds to wait.
+- Network addresses are not saved. A code made with a secret key tells visitors apart.
+- A business's passes older than a day are deleted when it gets its next call.
+- Microphone tests in the terminal do not use passes, so the daily and visitor limits do not count them.
+
 **How the speech provider is chosen.** `create_speech` in `backend/ringwell/speech.py` reads `SPEECH_PROVIDER` from `.env`. It is a deployment setting. Callers never see it, and no web page or request can change it.
 
 | `SPEECH_PROVIDER` | Keys needed | Listening | Speaking |
@@ -527,6 +556,10 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | Use Cartesia models for the LiveKit backup | Cartesia, or AssemblyAI's models through LiveKit | The same models would not help if AssemblyAI were down. The voice and accuracy will differ between providers |
 | 2027-01-02 | Switch speech provider by hand | By hand, or automatic failover | Failover could use up the small backup credit unnoticed, and mix providers in the evaluation results. Someone must act during an outage |
 | 2027-01-02 | Turn off early replies in voice calls | Off, or LiveKit's default of guessing before the caller finishes | Guesses use extra LLM requests, which are limited, and could use up a read-back. Replies may start slightly later |
+| 2027-01-02 | Give each call a pass that works once | A pass, or LiveKit's token alone | A token can be used again until it expires, which would get around the limits |
+| 2027-01-02 | Count calls in PostgreSQL | PostgreSQL, memory, or Redis | The API and the voice agent share the counts, and a restart does not reset them. Each request needs a short lock |
+| 2027-01-02 | Let LiveKit send the agent when the caller joins | On joining, or when the token is made | Someone who never joins uses no agent time |
+| 2027-01-02 | Tell visitors apart by network address, saved only as a code | Address, or a sign-in | Callers need no account. People who share a network also share the limit |
 | 2027-01-01 | Write out the next 14 dates with their weekdays | List them, or let the LLM work them out | LLMs can match weekdays to dates wrongly. It makes the instructions slightly longer |
 
 ## 9. Problems log
@@ -545,6 +578,9 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 | 2027-01-02 | In manual checks, Gemini left the price, and sometimes other details, out of the read-back | The LLM wrote it in its own words | Write it in code and say it without asking the LLM | If something must always be said, do not leave it to an instruction |
 | 2027-01-02 | The read-back of a saved booking listed the extra details in a different order from the config | PostgreSQL's `jsonb` type does not keep the order of keys | Take the order from the config | A new test that compared the whole sentence found this. Checking for single words would have missed it |
 | 2027-01-02 | Someone in the same LiveKit room could have read the conversation and sent the agent messages | LiveKit's `session_host` option is on by default, which a log message in a test showed | Turn it off, with a test | Read the logs of passing tests, and check a library's defaults before making anything public |
+| 2027-01-02 | LiveKit refused every token and the voice agent | The secret in `.env` was a row of dots, copied from the hidden version on LiveKit's page | Add the real secret, and stop at startup with a clear message if dots are used | A setting that is present can still be wrong. Automated tests use made-up keys and could not find this |
+| 2027-01-02 | In a live check, a refused caller stayed connected to an empty room | For its first few seconds, LiveKit says a new room is not found, and its `delete_room` helper ignores that answer | Keep trying until the room is closed. In a second live check the caller was disconnected after about two seconds | Try the real service before calling something done. The scripted test had passed |
+| 2027-01-02 | One test failed once while cleaning up, and passed when run again | Tests ended without waiting for background saves, so a slow one could be cut off while holding a lock | Wait for the saves at the end of each test | Do not just run a failing test again. Slowing the saves down made the failure easy to repeat |
 
 ## 10. Testing and evaluation
 
@@ -582,6 +618,12 @@ One limit: code can check that the caller replied, but the LLM judges whether th
 - AssemblyAI is the default speech provider, and the setting switches to the backup
 - an unknown provider or missing key stops the start, and no key is printed
 - both speech connections close when a call ends or cannot start
+- a browser gets only the LiveKit URL and a token, and the token allows one room, one microphone and two minutes
+- a request cannot name a speech provider or anything else except the business
+- each call limit works, also for requests at the same moment
+- a pass works once, and the line is free again after the call
+- a refused caller's room is closed, even if LiveKit does not find it at first
+- a call ends with a goodbye when its time is up
 - the app role has no special powers, and cannot create tables or change ones it can use
 - invalid configs are rejected, and the message names the field and the reason
 - sync saves every business, updates the same rows, and changes nothing when run again
@@ -637,12 +679,11 @@ These use a scripted model and scripted speech, never real ones, so they do not 
 - Row-level security limits each app session to one business.
 - Database errors in the server's log do not include names, phone numbers or what was said.
 - Local PostgreSQL accepts connections only from the same computer.
-
 - Speech and LiveKit keys are read only by the backend, hidden when settings are printed, and never included in startup errors.
+- A browser gets only the LiveKit URL and a short-lived token for one room, never an API key. Call limits protect the free accounts.
 
 **Planned:**
 - An admin login and automatic deletion of demo data.
-- A token endpoint with call limits. The browser will get only the LiveKit URL and a short-lived token for one room, never an API key.
 - A notice before the microphone starts. It will say that audio goes to a third-party speech service and may be used for training, and ask visitors not to share real details.
 
 **Privacy:** use fake customer data only. Transcripts and tool calls contain names, phone numbers and addresses, and are kept until automatic deletion is built. AssemblyAI's free accounts cannot opt out of model training, and Google states that it uses free-tier Gemini data to improve its products, so the call page will warn visitors not to share real details.
@@ -657,6 +698,10 @@ These use a scripted model and scripted speech, never real ones, so they do not 
 - The read-back is complete but long, and could feel slow by voice. What should happen when a caller interrupts it is not decided yet.
 - The agent waits up to one second of silence before replying. This comes from the documentation, not from real calls, and will be tuned later.
 - If listening or speaking keeps failing, LiveKit ends the call without an explanation.
+- Someone who uses a token again within seconds of hanging up can stay in an empty room. No agent joins, so no speech or LLM is used, but it can use up LiveKit's free connection minutes.
+- No conversation has been held through LiveKit Cloud yet. The live checks only listened to the greeting.
+- The API runs only on the same computer for now. Behind a hosting service, every visitor could look like one address until that is set up.
+- Someone with many network addresses can use up the day's calls for everyone.
 - The LLM still judges whether the caller's reply means yes.
 - Free LLM quotas limit how quickly the evaluation can run.
 - Free hosting sleeps when idle, so the first call may be slow.

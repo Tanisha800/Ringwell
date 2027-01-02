@@ -157,4 +157,5 @@ def test_app_role_can_change_bookings_but_not_business_settings(session: Session
         "transcript_turns": {"SELECT", "INSERT"},
         "tool_calls": {"SELECT", "INSERT"},
         "callback_requests": {"SELECT", "INSERT", "UPDATE"},
+        "call_passes": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     }

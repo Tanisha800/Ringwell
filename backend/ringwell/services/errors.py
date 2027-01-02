@@ -113,3 +113,13 @@ class EmergencyReported(ServiceError):
     """Booking has stopped for the rest of the call."""
 
     code = "emergency_reported"
+
+
+class TooManyCalls(ServiceError):
+    """A limit on voice calls was reached. Another call may be possible after the wait."""
+
+    code = "too_many_calls"
+
+    def __init__(self, message: str, retry_after_seconds: int) -> None:
+        self.retry_after_seconds = retry_after_seconds
+        super().__init__(message)

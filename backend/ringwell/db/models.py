@@ -335,3 +335,16 @@ class CallbackRequest(HasId, BelongsToBusiness, Base):
     phone: Mapped[str | None]
     status: Mapped[str] = mapped_column(server_default="open")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class CallPass(HasId, BelongsToBusiness, Base):
+    """Permission for one voice call. Rows are deleted after about a day."""
+
+    __tablename__ = "call_passes"
+    __table_args__ = (Index(None, "issued_at"),)
+
+    # A code made from the caller's network address, which cannot be turned back into it.
+    visitor: Mapped[str]
+    issued_at: Mapped[datetime]
+    answered_at: Mapped[datetime | None]
+    ended_at: Mapped[datetime | None]

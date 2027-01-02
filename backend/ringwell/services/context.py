@@ -14,6 +14,10 @@ from ringwell.db.models import Business
 from ringwell.services.errors import BusinessNotFound
 
 
+def read_clock() -> datetime:
+    return datetime.now(UTC)
+
+
 @dataclass(frozen=True)
 class BusinessContext:
     session: AsyncSession

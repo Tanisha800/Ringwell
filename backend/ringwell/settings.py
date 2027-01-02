@@ -3,10 +3,14 @@
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, PositiveInt, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+# The voice agent's name in LiveKit. A named agent joins only the rooms it is sent to.
+AGENT_NAME = "receptionist"
 
 
 class DatabaseSettings(BaseSettings):
@@ -104,6 +108,46 @@ class VoiceSettings(BaseSettings):
 
     # The short name of the business to talk to through the microphone.
     console_business: str | None = None
+
+
+class LiveKitSettings(BaseSettings):
+    """What the web API needs to let a browser join a call. All three are required."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_prefix="LIVEKIT_",
+        env_ignore_empty=True,
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
+
+    url: str = Field(pattern="^wss?://")
+    api_key: SecretStr
+    api_secret: SecretStr
+
+    @field_validator("api_secret")
+    @classmethod
+    def _is_not_the_hidden_version(cls, secret: SecretStr) -> SecretStr:
+        if not secret.get_secret_value().isascii():
+            raise ValueError(
+                "this is the hidden version, such as \u2022\u2022\u2022. Copy the real one"
+            )
+        return secret
+
+
+class CallLimits(BaseSettings):
+    """Limits on voice calls. The web API and the voice agent must use the same ones."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE, env_prefix="CALL_", env_ignore_empty=True, extra="ignore"
+    )
+
+    max_minutes: PositiveInt = 5
+    max_at_once: PositiveInt = 3
+    # AssemblyAI's free plan allows 5 new sessions a minute. One is left for reconnecting.
+    max_per_minute: PositiveInt = 4
+    max_per_visitor_per_hour: PositiveInt = 5
+    max_per_day: PositiveInt = 30
 
 
 def require_key(name: str, key: SecretStr | None) -> str:
